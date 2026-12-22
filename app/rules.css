@@ -1,0 +1,89 @@
+/* Rules files: editor, help, rules in effect, history; rule cards in the chat. */
+#app > .ptabs{margin-top:-4px}
+#rulesBody{display:flex;flex-direction:column;gap:16px}
+.rules-ed{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px;align-items:start}
+.rules-main{display:flex;flex-direction:column;gap:8px}
+#rulesText{width:100%;min-height:min(62vh,560px);resize:vertical;border:var(--bw) solid var(--line);background:var(--surface);color:var(--ink);
+  border-radius:var(--r);padding:18px 20px;font:15px/1.7 var(--font);tab-size:2}
+#rulesText:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+#rulesText[readonly]{background:var(--sunk)}
+.rules-help{display:flex;flex-direction:column;gap:10px;font-size:13.5px;color:var(--muted);padding:4px 2px}
+.rules-help h3{font-size:15px;color:var(--ink)}
+.rules-help p{margin:0}
+.rules-help ul{margin:0;padding:0 0 0 16px;display:flex;flex-direction:column;gap:4px;color:var(--ink)}
+.chat-note.warn{color:var(--ink);border-left:3px solid var(--warn);padding-left:10px}
+.rules-carry{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* Rules in effect: broadest first; the line down the left shows the order Claude reads them in. */
+.rules-effect{display:flex;flex-direction:column;gap:0;max-width:760px}
+.rules-scope{position:relative;padding:4px 0 22px 26px;display:flex;flex-direction:column;gap:8px}
+.rules-scope::before{content:"";position:absolute;left:6px;top:10px;bottom:-6px;width:2px;background:var(--line)}
+.rules-scope::after{content:"";position:absolute;left:1px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--muted)}
+.rules-scope:last-of-type::before{display:none}
+.rules-scope:last-of-type::after{background:var(--accent);border-color:var(--accent)}
+.rules-scope .card-head b{font-family:var(--dfont);font-size:17px}
+.rules-md{background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r);padding:6px 18px 10px}
+.rules-md h3{font-size:14px;margin:12px 0 4px;color:var(--muted);font-family:var(--font);letter-spacing:0}
+.rules-md ul{margin:0;padding-left:18px}
+.rules-md li{margin:3px 0}
+.rules-md p{margin:6px 0}
+.rules-md code{font-size:.92em;background:var(--sunk);padding:1px 5px;border-radius:6px}
+
+.rules-hist{border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--surface);padding:10px 16px}
+.rules-hist summary{cursor:pointer;font-weight:600}
+.rules-hist ul{list-style:none;margin:10px 0 2px;padding:0;display:flex;flex-direction:column;gap:6px}
+.rules-hist li{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+
+/* Rule cards in the chat */
+.rulecard .rule-old,.rulecard .rule-new{margin:0;padding:6px 10px;border-radius:10px;font-size:13.5px}
+.rulecard .rule-old{background:var(--sunk);color:var(--muted);text-decoration:line-through}
+.rulecard .rule-new{background:color-mix(in srgb,var(--accent) 12%,var(--surface))}
+.rulecard.settled .rule-new{background:var(--sunk)}
+
+@media (max-width:900px){
+  .rules-ed{grid-template-columns:1fr}
+  .rules-help{order:-1}
+  .rules-help ul{display:none}
+}
+
+/* Rules for all clients: pinned as the first row of the Clients tree. */
+.tree > .rules-top{margin-bottom:4px;padding-bottom:6px;border-bottom:var(--bw) solid var(--line)}
+.tree > .rules-top .tool{font-weight:600;color:var(--ink);padding:7px 10px}
+
+/* Delete plan year: trash can in the sidebar, confirmation dialog. */
+.node .trash{flex:none;display:grid;place-items:center;width:28px;height:32px;border:0;background:none;border-radius:8px;color:var(--muted);cursor:pointer;opacity:0;transition:opacity .12s}
+.node:hover .trash,.node .trash:focus-visible{opacity:1}
+.node .trash:hover{color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);opacity:1}
+@media (hover:none){.node .trash{opacity:1}}
+.dlg{border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--ink);padding:0;width:min(440px,calc(100vw - 32px));box-shadow:0 18px 60px rgba(0,0,0,.28)}
+.dlg::backdrop{background:rgba(10,12,14,.45)}
+.dlg form{padding:22px 24px 20px;display:flex;flex-direction:column;gap:10px}
+.dlg h2{font-size:20px;margin:0}
+.dlg p{margin:0;color:var(--muted);line-height:1.5}
+.dlg ul{margin:0;padding-left:20px;color:var(--ink);display:flex;flex-direction:column;gap:3px}
+.dlg p b{color:var(--ink)}
+.dlg-err{color:var(--bad)!important}
+.dlg-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.btn.danger.solid{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.danger.solid:hover{filter:brightness(.92)}
+.btn.danger.solid:disabled{opacity:.6}
+
+/* Plan year menu */
+.toolgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.toolcard{text-align:left;display:flex;flex-direction:column;gap:8px;min-height:164px;padding:20px;border:var(--bw) solid var(--line);background:var(--surface);color:var(--ink);border-radius:var(--r);cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s}
+.toolcard:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.toolcard:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.toolcard b{font-family:var(--dfont);font-size:21px;letter-spacing:var(--dtrack);line-height:1.15}
+.toolcard .tc-text{color:var(--muted);font-size:14.5px;line-height:1.5;flex:1}
+.toolcard .tc-status{align-self:flex-start;font-size:12.5px;font-weight:600;padding:2px 10px;border-radius:var(--rp);background:var(--sunk);color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.toolcard{transition:none}.toolcard:hover{transform:none}}
+
+/* Tools group inside a plan year in the sidebar. */
+.tree .toolgroup{margin-top:4px}
+.tree .grouplab{display:block;padding:5px 10px 2px;font-size:13px;font-weight:600;color:var(--ink)}
+.tree .toolgroup > ul{margin:1px 0 4px 14px}
+
+/* Tools that sit outside the clients, above New client. */
+.navtools{margin-top:6px;padding-top:8px;border-top:var(--bw) solid var(--line)}
+.navtools .grouplab{display:block;padding:5px 10px 3px;font-size:14px;font-weight:600;color:var(--ink)}
+.navtools ul{list-style:none;margin:0;padding:0}

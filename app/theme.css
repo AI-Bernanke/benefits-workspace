@@ -1,0 +1,41 @@
+/* Soft, in light and dark. Warm, rounded and friendly: pill tabs and buttons, cards with a diffuse shadow, and a coral accent.
+   Light is the default. Dark follows the viewer's system setting until they pick one with the Light / Dark control.
+   The control sets data-app-theme on the root element. */
+
+:root{color-scheme:light;--bg:#eef2ee;--surface:#ffffff;--sunk:#e3eae4;--ink:#1c2a24;--muted:#5b6b63;--line:#d4ddd6;--accent:#c4553a;--accent-ink:#ffffff;--mark:#ffd98a;--mark-ink:#1c2a24;--warn:#9a5b10;--bad:#b3261e;--f1:#2f7d62;--f2:#c4553a;--f3:#3b6fa0;--f4:#8a5cc2;--f5:#b8862a;--lift:0 1px 2px rgba(28,42,36,.06),0 20px 40px -20px rgba(28,42,36,.3);--font:"Figtree",system-ui,sans-serif;--dfont:"Outfit",system-ui,sans-serif;--dtrack:-.02em;--r:22px;--rs:12px;--rp:99px;--bw:1px}
+
+@media (prefers-color-scheme:dark){:root:not([data-app-theme="light"]):not([data-theme="light"]){color-scheme:dark;--bg:#0d0d0e;--surface:#161618;--sunk:#1e1e21;--ink:#ededf0;--muted:#9c9ca6;--line:#2c2c31;--accent:#e8866c;--accent-ink:#1d0f0a;--mark:#6e5719;--mark-ink:#fff4d4;--warn:#f0b35a;--bad:#ff9186;--f1:#6fcaa6;--f2:#e8866c;--f3:#86b3e0;--f4:#bb9fee;--f5:#e4bb6a;--lift:0 1px 2px rgba(0,0,0,.4),0 20px 40px -20px rgba(0,0,0,.7)}}
+:root[data-app-theme="dark"],:root[data-theme="dark"]:not([data-app-theme="light"]){color-scheme:dark;--bg:#0d0d0e;--surface:#161618;--sunk:#1e1e21;--ink:#ededf0;--muted:#9c9ca6;--line:#2c2c31;--accent:#e8866c;--accent-ink:#1d0f0a;--mark:#6e5719;--mark-ink:#fff4d4;--warn:#f0b35a;--bad:#ff9186;--f1:#6fcaa6;--f2:#e8866c;--f3:#86b3e0;--f4:#bb9fee;--f5:#e4bb6a;--lift:0 1px 2px rgba(0,0,0,.4),0 20px 40px -20px rgba(0,0,0,.7)}
+
+.top{background:var(--surface);border-bottom:none;box-shadow:0 1px 0 var(--line)}
+.head h1{font-weight:600}
+
+.btn{padding:10px 18px;border-radius:99px;font-weight:600}
+.btn.small{padding:6px 13px}
+.btn.primary{box-shadow:0 8px 18px -10px color-mix(in srgb,var(--accent) 80%,transparent)}
+.addrow{border-radius:99px;padding:6px 6px 6px 18px}
+.addrow .field{border-radius:99px}
+.field{border-radius:12px}
+
+.folders{gap:34px 20px}
+.folder{border-radius:0 22px 22px 22px;padding:20px 20px 18px}
+.folder::before{border-radius:12px 14px 0 0;height:14px;top:-14px}
+.folder .meta span{border-radius:99px}
+
+.years{gap:16px}
+.year{border-radius:22px;padding:20px}
+.year b{font-size:38px;font-weight:600}
+
+.tabs{border-radius:99px;padding:5px;background:var(--sunk)}
+.tab{border-radius:99px;padding:9px 16px}
+.tab[aria-selected="true"]{box-shadow:0 1px 2px rgba(0,0,0,.12),0 6px 14px -8px rgba(0,0,0,.3)}
+.tab .n{border-radius:99px}
+
+.plan,.scroll,.cite{border-radius:22px}
+.cite{border-radius:16px}
+.edit input.v{border-radius:12px}
+.src{border-radius:99px}
+.steps li{border-radius:16px}
+.notice{border-radius:16px}
+.savebar{border-radius:99px;padding:10px 10px 10px 24px}
+.cmp thead th:first-child{border-top-left-radius:22px}

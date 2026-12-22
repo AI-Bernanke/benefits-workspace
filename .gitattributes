@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.woff2 binary
+# Third-party files, kept byte for byte.
+app/vendor/** -text linguist-vendored

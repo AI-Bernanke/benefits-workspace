@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benefits workspace with chat</title>
+<meta name="claude:search" content="A workspace for benefits teams with clients, plan years and tools in a sidebar: benefit summary extraction with side-by-side plans, census cleaning, and enrollment and premium math. A chat panel beside the screen knows what you are looking at and makes changes in plain English, highlighting each change on screen with Undo.">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="census.css">
+<link rel="stylesheet" href="chat.css">
+<link rel="stylesheet" href="rules.css">
+<link rel="stylesheet" href="marketing.css">
+<link rel="stylesheet" href="coverage.css">
+<link rel="stylesheet" href="contrib.css">
+<link rel="stylesheet" href="bench.css">
+<link rel="stylesheet" href="contracts.css">
+<link rel="stylesheet" href="oe.css">
+</head>
+<body>
+
+<header class="top" id="top">
+  <button type="button" class="navbtn" data-act="nav-menu" aria-controls="nav" aria-expanded="false" aria-label="Show clients"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg></button>
+  <span class="brand">Benefits workspace</span>
+  <nav class="crumbs" id="crumbs" aria-label="Location"></nav>
+  <div class="theme" role="group" aria-label="Colour mode">
+    <button type="button" data-theme-set="light" aria-pressed="true">Light</button>
+    <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="nav" id="nav" aria-label="Clients">
+    <h2 class="navtitle">Clients</h2>
+    <div id="navBody"><p class="navnote">Loading clients…</p></div>
+  </nav>
+  <div class="scrim" data-act="nav-close" hidden></div>
+  <main class="wrap">
+    <div id="notice" hidden></div>
+    <div id="app"><div class="empty">Loading clients…</div></div>
+  </main>
+  <aside class="chatpanel" id="chatPanel" aria-label="Chat with Claude"></aside>
+<button type="button" class="chatfab" data-act="chat-toggle" aria-controls="chatPanel" aria-expanded="false" aria-label="Ask Claude" title="Ask Claude"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5.5h16v11H11l-4.5 3.5v-3.5H4z"/></svg></button>
+</div>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="vendor/xlsx.full.min.js"></script>
+<script src="vendor/pptxgen.bundle.js"></script>
+<script src="coverage.js"></script>
+<script src="census.js"></script>
+<script src="premium.js"></script>
+<script src="rules.js"></script>
+<script src="marketing.js"></script>
+<script src="contrib.js"></script>
+<script src="marketdata.js"></script>
+<script src="bench.js"></script>
+<script src="redline.js"></script>
+<script src="contracts.js"></script>
+<script src="design.js"></script>
+<script src="studio.js"></script>
+<script src="oe.js"></script>
+<script src="chat.js"></script>
+<script>
+"use strict";
+/* ---------- constants ---------- */
+const BENEFITS = [
+  {key:"ded_ind",  group:"Deductible",            label:"Individual"},
+  {key:"ded_fam",  group:"Deductible",            label:"Family"},
+  {key:"oopm_ind", group:"Out-of-pocket maximum", label:"Individual"},
+  {key:"oopm_fam", group:"Out-of-pocket maximum", label:"Family"},
+  {key:"pcp",        group:"Services", label:"Doctor visit",  hint:"Primary care office visit"},
+  {key:"specialist", group:"Services", label:"Specialist",    hint:"Specialist office visit"},
+  {key:"hospital",   group:"Services", label:"Hospital",      hint:"Inpatient facility stay"}
+];
+const SECTIONS = [["summaries","Benefit summaries"],["contributions","Contribution analysis"],["census","Census"],["marketing","Marketing"],["benchmark","Benchmarking"],["guides","Enrollment guides"],["decks","Enrollment presentations"]];
+// Tools used now and then, outside any one plan year. They sit in their own part of the sidebar.
+const WORK_TOOLS = [["contracts","Contract compare"],["studio","Designer Studio"]];
+const MAX_PAGES = 40, MAX_CHARS = 150000;
+const PLAN_TYPES = ["HMO","PPO","EPO","POS","HDHP"];
+// Map any plan-type text to one category. HDHP wins over network type, so an "HSA PPO" files under HDHP.
+function planCat(t){
+  const s = String(t || "").toUpperCase();
+  if(/HDHP|\bHSA\b|HIGH[\s-]*DEDUCTIBLE/.test(s)) return "HDHP";
+  for(const k of ["HMO","EPO","POS","PPO"]) if(new RegExp("\\b" + k + "\\b").test(s)) return k;
+  return "Other";
+}
+
+/* ---------- state ---------- */
+let state = {view:"clients", clientId:null, yearId:null, section:"summaries", cov:"medical", planTab:null, draft:null};
+const data = {clients:[], years:[], plans:[], censuses:[], layouts:[], rules:[], mkgroups:[], mkcompare:[], contribs:[], market:[], contracts:[], ctrules:[], designs:[], brand:[], oedocs:[]};
+const loaded = {clients:false, years:false, plans:false, censuses:false, layouts:false, rules:false, mkgroups:false, mkcompare:false, contribs:false, market:false, contracts:false, ctrules:false, designs:false, brand:false, oedocs:false};
+let db = null, dbState = "loading", confirmDel = null, job = null;
+let draftFile = null;                       // the PDF behind the draft on screen, while the page is open
+let rxBusy = false, rxStatus = {}, pendingRx = null;
+const openCites = new Set(), docCache = new WeakMap(), assetFiles = new Map();
+const navOpen = new Set();   // clients and plan years expanded in the sidebar
+let navAdd = null, navDirty = false, leaveArmed = null;
+const CHEV = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+const TRASH = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>`;
+const PLUS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>';
+function hueClass(id){ let x = 0; for(const ch of String(id)) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return "t" + (x % 5); }
+const X_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
+const $ = id => document.getElementById(id);
+const app = $("app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/-/g,"").slice(0,20);
+const client = () => data.clients.find(c => c.id === state.clientId);
+const year = () => data.years.find(y => y.id === state.yearId);
+// Current plans only: proposed plans saved by Marketing (role "option") are kept apart.
+const plansFor = yid => data.plans.filter(p => p.yearId === yid && p.role !== "option").sort((a,b) => (a.createdAt||0) - (b.createdAt||0));
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+
+function notice(msg, bad){
+  const n = $("notice");
+  if(!msg){ n.hidden = true; return; }
+  n.hidden = false; n.className = "notice" + (bad ? " bad" : ""); n.textContent = msg;
+}
+
+/* ---------- plan shape ---------- */
+// A plan has its own columns (network tiers). Rows come from the plan year's shared layout.
+// benefits[rowKey][columnId] holds one value with its citation.
+const COL_IN = {id:"inn", name:"In-network"}, COL_OUT = {id:"oon", name:"Out-of-network"};
+const ID_RE = /^[a-z][a-z0-9_]{0,23}$/;
+const ROW_DESC = {ded_ind:"deductible for a person with individual coverage", ded_fam:"deductible for the whole family, the family total only (in \"$X: individual / $Y: Family\" it is $Y)", oopm_ind:"out-of-pocket maximum for a person with individual coverage", oopm_fam:"out-of-pocket maximum for the whole family, the family total only (in \"$X: individual / $Y: Family\" it is $Y)", pcp:"primary care / doctor office visit cost share", specialist:"specialist office visit cost share", hospital:"inpatient hospital facility cost share"};
+const BENEFIT = Object.fromEntries(BENEFITS.map(b => [b.key, b]));
+const singleNetwork = t => t === "HMO" || t === "EPO" || t === "DHMO";
+const colLabel = c => (c.name || "").trim() || "Untitled column";
+const shortCol = c => c.id === "inn" && c.name === COL_IN.name ? "In" : c.id === "oon" && c.name === COL_OUT.name ? "Out" : colLabel(c);
+const sameLabel = (a,b) => String(a ?? "").replace(/\s+/g," ").trim().toLowerCase() === String(b ?? "").replace(/\s+/g," ").trim().toLowerCase();
+const rowLabel = r => (r.label || "").trim() || "Untitled benefit";
+const secLabel = s => (s.name || "").trim() || "Untitled section";
+const newKey = prefix => prefix + "_" + uid().slice(0,8).toLowerCase();
+function defaultCols(type, cov){ return cov && !COV[cov].net ? [{...COL_ONE}] : singleNetwork(type) ? [{...COL_IN}] : [{...COL_IN}, {...COL_OUT}]; }
+function blankEntry(){ return {value:"", page:null, quote:""}; }
+
+/* ---------- plan-year layout: sections of rows, shared by every plan in the year ---------- */
+const DEFAULT_SECTIONS = [["s_ded","Deductible",["ded_ind","ded_fam"]], ["s_oopm","Out-of-pocket maximum",["oopm_ind","oopm_fam"]], ["s_svc","Services",["pcp","specialist","hospital"]]];
+function defaultLayout(yearId, cov){
+  if(cov && cov !== "medical") return covLayout(cov);
+  const sections = DEFAULT_SECTIONS.map(([id, name, keys]) => ({id, name, rows:keys.map(k => ({key:k, label:BENEFIT[k].label}))}));
+  // Rows analysts added to single plans before layouts existed, gathered by name.
+  const added = [];
+  for(const p of data.plans) if(p.yearId === yearId && covOf(p) === "medical") for(const r of p.legacyRows || [])
+    if(!added.some(a => sameLabel(a.label, r.label)) && !sections.some(s => s.rows.some(x => x.key === r.key))) added.push({key:r.key, label:r.label});
+  if(added.length) sections.push({id:"s_added", name:"Added benefits", rows:added});
+  return {sections};
+}
+function cleanLayout(raw){
+  const out = {sections:[]}, seenS = new Set(), seenR = new Set();
+  for(const s of Array.isArray(raw && raw.sections) ? raw.sections.slice(0,30) : []){
+    if(!s || !ID_RE.test(s.id) || seenS.has(s.id)) continue;
+    seenS.add(s.id);
+    const sec = {id:s.id, name:String(s.name ?? "").slice(0,80), rows:[]};
+    for(const r of Array.isArray(s.rows) ? s.rows.slice(0,80) : []){
+      if(!r || !ID_RE.test(r.key) || seenR.has(r.key)) continue;
+      seenR.add(r.key); sec.rows.push({key:r.key, label:String(r.label ?? "").slice(0,80)});
+    }
+    out.sections.push(sec);
+  }
+  return out;
+}
+function layoutFor(yearId, cov){
+  const id = layoutId(yearId, cov), doc = data.layouts.find(l => l.id === id);
+  return doc ? cleanLayout(doc) : defaultLayout(yearId, cov);
+}
+// A draft can hold plans from several coverages, so it keeps a working copy of each coverage's layout.
+function draftLayout(d, cov){ return d.layouts[cov] || (d.layouts[cov] = JSON.parse(JSON.stringify(layoutFor(state.yearId, cov)))); }
+const draftCovOf = (d, test) => Object.keys(d.layouts).find(k => d.layouts[k].sections.some(test));
+const layoutRows = L => L.sections.flatMap(s => s.rows.map(r => ({key:r.key, label:r.label, section:s})));
+// What a row asks for: the standard description, unless the analyst renamed the row.
+// "Individual + Family", "Individual in a family", "Embedded individual": one person's amount under family coverage.
+function inFamilyDesc(r){
+  const l = rowLabel(r), all = secLabel(r.section) + " " + l;
+  if(!/deductible|out.of.pocket|\bm?oopm?\b/i.test(all) || !/embedded|\b(individual|person|member|employee|ee)\b.*(\+|&|\/|\band\b|\bin\b|\bwithin\b|\bwith\b|\bon\b|\bof\b).*\bfamily\b/i.test(l)) return "";
+  return `${JSON.stringify(secLabel(r.section) + ": " + l)}, meaning the ${/deductible/i.test(all) ? "deductible" : "out-of-pocket maximum"} for one person enrolled in family coverage. It is not the individual-coverage amount and not the family total. Carriers often print it on the family coverage line, as in "$X: individual / $Y: Family", where this row is $X`;
+}
+function rowDesc(r){
+  const o = COV_ROW[r.key]; if(o && sameLabel(r.label, o.label)) return o.desc;
+  const inFam = inFamilyDesc(r); if(inFam) return inFam;
+  const b = BENEFIT[r.key];
+  return b && sameLabel(r.label, b.label) ? ROW_DESC[r.key] : JSON.stringify(secLabel(r.section) + ": " + rowLabel(r));
+}
+// A plan's values for a layout row: by key, or by name for rows added before layouts existed.
+function entryRow(p, r){
+  const b = p.benefits || {};
+  if(b[r.key]) return b[r.key];
+  const lr = (p.legacyRows || []).find(x => sameLabel(x.label, r.label));
+  return lr ? b[lr.key] || null : null;
+}
+// Give a draft plan an entry for every layout row and column.
+function alignPlan(p, L){
+  for(const r of layoutRows(L)){
+    if(!p.benefits[r.key]){ const found = entryRow(p, r); p.benefits[r.key] = found ? JSON.parse(JSON.stringify(found)) : {}; }
+    for(const c of p.columns) if(!p.benefits[r.key][c.id]) p.benefits[r.key][c.id] = blankEntry();
+  }
+  delete p.legacyRows;
+  return p;
+}
+function blankPlan(sourceFile, type, L, cov){
+  const p = {planName:"", carrier:"", planType:type || "", sourceFile:sourceFile || "", columns:defaultCols(type || "", cov), benefits:{}, tierCount:4, rates:{}, enroll:{}, vols:{}};
+  if(cov && cov !== "medical") p.coverage = cov;
+  return alignPlan(p, L);
+}
+function cleanEntry(e){
+  e = e && typeof e === "object" ? e : {};
+  const page = Number.isFinite(+e.page) && +e.page > 0 ? Math.round(+e.page) : null;
+  const out = {value:String(e.value ?? "").trim().slice(0,200), page, quote:String(e.quote ?? "").trim().slice(0,400)};
+  if(typeof e.orig === "string") out.orig = e.orig.slice(0,200);
+  if(e.edited) out.edited = true;
+  return out;
+}
+// True when a column holds nothing useful: every cell blank or "Not covered".
+function colEmpty(p, colId){
+  return Object.values(p.benefits).every(row => { const v = (((row || {})[colId] || {}).value || "").trim(); return !v || /^not covered\.?$/i.test(v); });
+}
+function dropColumn(p, id){ p.columns = p.columns.filter(c => c.id !== id); for(const k in p.benefits) delete p.benefits[k][id]; }
+function addColumn(p, col, at){
+  p.columns.splice(at ?? p.columns.length, 0, col);
+  for(const k in p.benefits) p.benefits[k][col.id] = blankEntry();
+}
+function newColumn(p){ const col = {id:newKey("c"), name:""}; addColumn(p, col); return col; }
+// Switching plan type: HMO and EPO drop an empty out-of-network column; other types get one back.
+function applyTypeColumns(p){
+  if(!COV[covOf(p)].net) return;
+  const has = p.columns.some(c => c.id === "oon");
+  if(singleNetwork(p.planType)){ if(has && colEmpty(p, "oon")) dropColumn(p, "oon"); }
+  else if(!has){ const at = p.columns.findIndex(c => c.id === "inn"); addColumn(p, {...COL_OUT}, at < 0 ? 0 : at + 1); }
+}
+// Moving a draft plan to another coverage: rows come from that coverage's layout, standard columns are swapped, added ones stay.
+function changeCoverage(p, cov, L){
+  if(cov === "medical") delete p.coverage; else p.coverage = cov;
+  p.planType = normType(cov, p.planType);
+  const inn = p.columns.find(c => c.id === "inn");
+  if(COV[cov].net){ if(inn && inn.name === COL_ONE.name) inn.name = COL_IN.name; applyTypeColumns(p); }
+  else { if(inn && inn.name === COL_IN.name) inn.name = COL_ONE.name; if(p.columns.length > 1 && p.columns.some(c => c.id === "oon")) dropColumn(p, "oon"); }
+  alignPlan(p, L);
+}
+const TIER_KEYS = ["EE","ES","EC","E1","FAM"];
+// Volume and age-band figures: rates to four decimals, volumes to the cent.
+function cleanVols(o, places){
+  const out = {}, m = 10 ** places;
+  if(o && typeof o === "object") for(const k of VOL_KEYS){ const v = o[k]; if(v != null && v !== "" && Number.isFinite(+v) && +v >= 0) out[k] = Math.round(+v * m) / m; }
+  return out;
+}
+function cleanNums(o, int){
+  const out = {};
+  if(o && typeof o === "object") for(const k of TIER_KEYS){ const v = o[k]; if(v != null && v !== "" && Number.isFinite(+v) && +v >= 0) out[k] = int ? Math.round(+v) : Math.round(+v * 100) / 100; }
+  return out;
+}
+function cleanPlan(p, sourceFile){
+  p = p && typeof p === "object" ? p : {};
+  const cov = covOf(p), type = normType(cov, p.planType);
+  const out = {planName:String(p.planName ?? "").trim().slice(0,160), carrier:String(p.carrier ?? "").trim().slice(0,120), planType:type,
+    sourceFile:String(p.sourceFile || sourceFile || "").slice(0,200),
+    tierCount:[2,3,4].includes(+p.tierCount) ? +p.tierCount : 4, rates:cleanNums(p.rates), enroll:cleanNums(p.enroll, true)};
+  if(cov !== "medical") out.coverage = cov;
+  if(COV[cov].basis !== "tier"){
+    out.rates = cleanVols(p.rates, 4);
+    out.rateUnit = COV[cov].units && COV[cov].units.includes(+p.rateUnit) ? +p.rateUnit : COV[cov].unit;
+  }
+  out.vols = cleanVols(p.vols, 2);
+  if(typeof p.pdfAssetId === "string" && /^[\w-]{1,100}$/.test(p.pdfAssetId)) out.pdfAssetId = p.pdfAssetId;
+  if(typeof p.censusPlan === "string" && p.censusPlan) out.censusPlan = p.censusPlan.slice(0,160);
+  if(p.role === "option" && typeof p.groupId === "string" && /^[\w-]{1,60}$/.test(p.groupId)){ out.role = "option"; out.groupId = p.groupId; }
+  // Rows added to this one plan before layouts existed; kept so the layout can find them by name.
+  const legacy = (Array.isArray(p.legacyRows) ? p.legacyRows : Array.isArray(p.rows) ? p.rows.filter(r => r && r.custom) : [])
+    .filter(r => r && ID_RE.test(r.key) && String(r.label ?? "").trim()).slice(0,60).map(r => ({key:r.key, label:String(r.label).trim().slice(0,80)}));
+  if(legacy.length) out.legacyRows = legacy;
+  const fresh = !Array.isArray(p.columns);
+  let columns = [];
+  if(!fresh){
+    const seen = new Set();
+    for(const c of p.columns.slice(0,12)){
+      if(!c || !ID_RE.test(c.id) || seen.has(c.id)) continue;
+      seen.add(c.id); columns.push({id:c.id, name:String(c.name ?? "").slice(0,60)});
+    }
+  }
+  if(!columns.length) columns = COV[cov].net ? [{...COL_IN}, {...COL_OUT}] : [{...COL_ONE}];
+  const src = p.benefits && typeof p.benefits === "object" ? p.benefits : {};
+  out.columns = columns; out.benefits = {};
+  for(const k of Object.keys(src).slice(0,150)){
+    if(!ID_RE.test(k) || !src[k] || typeof src[k] !== "object") continue;
+    out.benefits[k] = {};
+    for(const c of columns) out.benefits[k][c.id] = cleanEntry(src[k][c.id]);
+  }
+  // A fresh extraction, or a plan saved before columns existed: HMO and EPO keep in-network only when out-of-network is empty or not covered.
+  if(fresh && singleNetwork(type) && colEmpty(out, "oon")) dropColumn(out, "oon");
+  return out;
+}
+// Open plans on the review screen with a working copy of the year's layout.
+function openDraft(d){
+  // Plans uploaded from Marketing, or a proposed plan being edited, are saved back as proposed plans in their group.
+  if(!d.mk){
+    const ex = d.editId && data.plans.find(x => x.id === d.editId);
+    if(ex && ex.role === "option") d.mk = {groupId:ex.groupId};
+    else if(!d.editId && (state.view === "year" || state.view === "upload") && state.section === "marketing" && state.mkGroup) d.mk = {groupId:state.mkGroup};
+  }
+  d.layouts = {};
+  d.dirty = new Set();   // coverages whose layout was changed in this draft
+  d.ruleSaid = d.ruleRows ? landRuleRows(d, d.ruleRows, d.plans) : [];
+  for(const p of d.plans) alignPlan(p, draftLayout(d, covOf(p)));
+  go({view:"review", draft:d});
+}
+
+/* ---------- navigation ---------- */
+function go(patch){
+  if("draft" in patch && patch.draft !== state.draft){ draftFile = null; rxStatus = {}; openCites.clear(); }
+  Object.assign(state, patch);
+  confirmDel = null; leaveArmed = null;
+  if(state.clientId) navOpen.add(state.clientId);
+  if(state.yearId) navOpen.add(state.yearId);
+  setDrawer(false);
+  render();
+  window.scrollTo(0,0);
+}
+function crumbs(){
+  const c = client(), y = year(), parts = [];
+  const link = (label, act) => `<button type="button" data-act="${act}">${esc(label)}</button>`;
+  const here = label => `<span class="here">${esc(label)}</span>`;
+  if(state.view === "clients"){ parts.push(here("Clients")); }
+  else if(state.view === "tools"){ parts.push(`<span>Tools</span>`); parts.push(here((WORK_TOOLS.find(x => x[0] === state.tool) || ["", "Tool"])[1])); }
+  else if(state.view === "rules"){
+    parts.push(link("Clients","nav-clients"));
+    if(state.rulesScope === "global") parts.push(here("Rules for all clients"));
+    else {
+      parts.push(link(c ? c.name : "Client","nav-client"));
+      if(state.rulesScope === "year") parts.push(link(y ? yearLabel(y) : "Plan year","nav-year"));
+      parts.push(here("Rules"));
+    }
+  }
+  else{
+    parts.push(link("Clients","nav-clients"));
+    if(state.view === "client") parts.push(here(c ? c.name : "Client"));
+    else{
+      parts.push(link(c ? c.name : "Client","nav-client"));
+      if(state.view === "yearhome") parts.push(here(y ? yearLabel(y) : "Plan year"));
+      else if(state.view === "year"){
+        parts.push(link(y ? yearLabel(y) : "Plan year","nav-year"));
+        parts.push(here((SECTIONS.find(x => x[0] === state.section) || ["", "Plan year"])[1]));
+      }
+      else{
+        parts.push(link(y ? yearLabel(y) : "Plan year","nav-year"));
+        parts.push(link((SECTIONS.find(x => x[0] === (state.view.startsWith("census-") ? "census" : state.section === "marketing" ? "marketing" : "summaries")) || ["", ""])[1], "nav-section"));
+        parts.push(here(state.view.startsWith("census-") ? Census.crumb() : state.view === "upload" ? (state.section === "marketing" ? "Upload proposed plan" : "Upload benefit summary") : (state.draft && state.draft.editId ? (state.draft.mk ? "Edit proposed plan" : "Edit plan") : "Review extraction")));
+      }
+    }
+  }
+  $("crumbs").innerHTML = parts.join("<span aria-hidden='true'>/</span>");
+}
+
+/* ---------- views ---------- */
+function render(){ renderMain(); Chat.sync(true); }
+function renderMain(){
+  // Fall back if the selected client or year no longer exists (only once data has loaded).
+  if(!["clients","tools"].includes(state.view) && !(state.view === "rules" && state.rulesScope === "global") && loaded.clients && !client()) state.view = state.view === "rules" ? "rules" : "clients";
+  if(["yearhome","year","upload","review","census-upload","census-review"].includes(state.view) && loaded.years && !year()){ state.view = client() ? "client" : "clients"; Census.reset(); }
+  if(state.view === "review" && !state.draft) state.view = "yearhome";
+  if(state.view === "rules"){
+    if(state.rulesScope === "year" && loaded.years && !year()){ state.rulesScope = client() ? "client" : "global"; state.rulesEdit = null; }
+    if(state.rulesScope === "client" && loaded.clients && !client()){ state.rulesScope = "global"; state.rulesEdit = null; }
+  }
+  crumbs();
+  renderNav();
+  if(state.view.startsWith("census-")){ if(Census.view()) return; state.view = "year"; state.section = "census"; crumbs(); renderNav(); }
+  if(state.view === "clients") viewClients();
+  else if(state.view === "client") viewClient();
+  else if(state.view === "yearhome") viewYearHome();
+  else if(state.view === "year") viewYear();
+  else if(state.view === "tools") viewTool();
+  else if(state.view === "upload") viewUpload();
+  else if(state.view === "rules"){ Rules.view(); Chat.paint(); }
+  else viewReview();
+}
+// Called when shared data changes: only list regions are redrawn, never a field someone is typing in.
+let yearDirty = false;
+const typingInYear = () => { const a = document.activeElement, el = $("yearBody"); return !!(a && el && el.contains(a) && (/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)); };
+function refresh(){ refreshMain(); Chat.sync(false); }
+function refreshMain(){
+  crumbs();
+  renderNav();
+  if((state.view === "year" || state.view === "tools") && typingInYear()){ yearDirty = true; return; }
+  if(state.view === "clients") listClients();
+  else if(state.view === "client") listYears();
+  else if(state.view === "yearhome") viewYearHome();
+  else if(state.view === "year"){ if(state.section === "marketing") Marketing.paint(); else viewYearBody(); }
+  else if(state.view === "tools") paintTool();
+  else if(state.view === "rules") Rules.refresh();
+}
+
+/* ---------- sidebar ---------- */
+// Plan years are free text ("2027", "2026-2027", "7/1/26 - 6/30/27"). Sort by the first 4-digit year, newest first.
+const yearLabel = y => String(y && y.year != null ? y.year : "").trim();
+const yearKey = y => { const m = yearLabel(y).match(/\b(19|20)\d{2}\b/); return m ? +m[0] : -1; };
+const byYear = (a,b) => (yearKey(b) - yearKey(a)) || yearLabel(b).localeCompare(yearLabel(a), undefined, {numeric:true});
+const sameYear = (a,b) => a.replace(/\s+/g," ").trim().toLowerCase() === b.replace(/\s+/g," ").trim().toLowerCase();
+// Suggest the next label by moving the years in the latest one forward: "2026-2027" becomes "2027-2028", "2026-27" becomes "2027-28".
+function nextYear(cid){
+  // Follow the format of the year added most recently, so "7/1/2027 - 6/30/2028" suggests "7/1/2028 - 6/30/2029".
+  const latest = data.years.filter(y => y.clientId === cid).sort((a,b) => (b.createdAt || 0) - (a.createdAt || 0) || byYear(a,b))[0];
+  const label = latest ? yearLabel(latest) : "";
+  if(/\b(19|20)\d{2}\b/.test(label)) return label.replace(/\b((?:19|20)\d{2})(\s*[-–]\s*)(\d{2})\b|\b((?:19|20)\d{2})\b/g,
+    (m, a, sep, b, c) => a ? (+a + 1) + sep + String((+b + 1) % 100).padStart(2, "0") : String(+c + 1));
+  return String(new Date().getFullYear() + 1);
+}
+function navForm(kind, cid){
+  const field = kind === "client"
+    ? `<input class="field" id="navClient" placeholder="Client name" maxlength="120" autocomplete="off" aria-label="New client name">`
+    : `<input class="field" id="navYear-${esc(cid)}" value="${esc(nextYear(cid))}" maxlength="40" autocomplete="off" placeholder="e.g. 2026-2027" aria-label="Plan year">`;
+  return `<form class="navform" data-form="${kind}"${cid ? ` data-client="${esc(cid)}"` : ""}>${field}<button class="btn small primary" type="submit">Add</button><button type="button" class="iconbtn" data-act="nav-cancel" aria-label="Cancel" title="Cancel">${X_ICON}</button></form>`;
+}
+function renderNav(){
+  const el = $("navBody"); if(!el) return;
+  // Don't rebuild under someone typing a new client or year; catch up when they leave the field.
+  const a = document.activeElement;
+  if(a && a.tagName === "INPUT" && el.contains(a)){ navDirty = true; return; }
+  navDirty = false;
+  if(!loaded.clients){ el.innerHTML = `<p class="navnote">${dbState === "loading" ? "Loading clients…" : "Clients are not available right now."}</p>`; return; }
+  const inWork = ["yearhome","year","upload","review","census-upload","census-review"].includes(state.view) || (state.view === "rules" && state.rulesScope === "year");
+  const ruleN = (scope, id) => { const n = Rules.fileCount(scope, id); return n ? `<span class="n">${n}</span>` : ""; };
+  const clients = [...data.clients].sort((x,y) => x.name.localeCompare(y.name));
+  const gr = state.view === "rules" && state.rulesScope === "global";
+  let h = clients.length ? "" : `<p class="navnote">No clients yet.</p>`;
+  h += `<ul class="tree" role="list"><li class="rules-top"><button type="button" class="tool rulestool" data-act="open-rules" data-scope="global"${gr ? ` aria-current="page"` : ""}><span class="nl">Rules for all clients</span>${ruleN("global")}</button></li>` + clients.map(c => {
+    const open = navOpen.has(c.id), here = state.clientId === c.id && !["clients","tools"].includes(state.view) && !(state.view === "rules" && state.rulesScope === "global");
+    const years = data.years.filter(y => y.clientId === c.id).sort(byYear);
+    let s = `<li class="${hueClass(c.id)}"><div class="node n-client${here ? " here" : ""}">
+      <button type="button" class="twist" data-act="nav-toggle" data-id="${esc(c.id)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(c.name)}">${CHEV}</button>
+      <button type="button" class="nlink" data-act="open-client" data-id="${esc(c.id)}" title="${esc(c.name)}"${here && state.view === "client" ? ` aria-current="page"` : ""}><span class="swatch" aria-hidden="true"></span><span class="nl">${esc(c.name)}</span></button></div>`;
+    if(open){
+      const cr = state.view === "rules" && state.rulesScope === "client" && state.clientId === c.id;
+      s += `<ul role="list"><li><button type="button" class="tool rulestool" data-act="open-rules" data-scope="client" data-client="${esc(c.id)}"${cr ? ` aria-current="page"` : ""}><span class="nl">Client rules</span>${ruleN("client", c.id)}</button></li>` + years.map(y => {
+        const yo = navOpen.has(y.id), yh = state.yearId === y.id && inWork;
+        let t = `<li><div class="node n-year${yh ? " here" : ""}">
+          <button type="button" class="twist" data-act="nav-toggle" data-id="${esc(y.id)}" aria-expanded="${yo}" aria-label="${yo ? "Collapse" : "Expand"} ${esc(y.year)}">${CHEV}</button>
+          <button type="button" class="nlink" data-act="open-year" data-id="${esc(y.id)}" data-client="${esc(c.id)}"${yh && state.view === "yearhome" ? ` aria-current="page"` : ""}><span class="nl">${esc(y.year)}</span></button>
+          <button type="button" class="trash" data-act="del-year" data-id="${esc(y.id)}" aria-label="Delete plan year ${esc(y.year)}" title="Delete plan year">${TRASH}</button></div>`;
+        if(yo) t += `<ul role="list">` + `<li><button type="button" class="tool" data-act="open-rules" data-scope="year" data-id="${esc(y.id)}" data-client="${esc(c.id)}"${yh && state.view === "rules" ? ` aria-current="page"` : ""}><span class="nl">Rules</span>${ruleN("year", y.id)}</button></li><li class="toolgroup"><span class="grouplab" id="tg-${esc(y.id)}">Tools</span><ul role="list" aria-labelledby="tg-${esc(y.id)}">` + SECTIONS.map(([k,l]) => {
+          const cur = yh && state.view !== "rules" && state.view !== "yearhome" && state.section === k, n = k === "summaries" ? plansFor(y.id).length : k === "census" ? Census.count(y.id) : k === "marketing" ? Marketing.count(y.id) : 0, docs = OE.nav(k, y.id);
+          return `<li><button type="button" class="tool" data-act="nav-tool" data-id="${esc(y.id)}" data-client="${esc(c.id)}" data-sec="${k}"${cur && !OE.openId() ? ` aria-current="page"` : ""}><span class="nl">${l}</span>${n ? `<span class="n">${n}</span>` : ""}</button>${docs}</li>`;
+        }).join("") + `</ul></li></ul>`;
+        return t + `</li>`;
+      }).join("") + `<li class="addli">${navAdd && navAdd.kind === "year" && navAdd.clientId === c.id ? navForm("year", c.id)
+          : `<button type="button" class="navadd" data-act="nav-add-year" data-id="${esc(c.id)}">${PLUS}<span>Add plan year</span></button>`}</li></ul>`;
+    }
+    return s + `</li>`;
+  }).join("") + `</ul>`;
+  h += `<div class="newclient">${navAdd && navAdd.kind === "client" ? navForm("client") : `<button type="button" class="navadd" data-act="nav-add-client">${PLUS}<span>New client</span></button>`}</div>`;
+  const toolLi = ([k, l]) => { const n = k === "contracts" ? Contracts.count() : 0; return `<li><button type="button" class="tool" data-act="open-tool" data-id="${k}"${state.view === "tools" && state.tool === k ? ` aria-current="page"` : ""}><span class="nl">${l}</span>${n ? `<span class="n">${n}</span>` : ""}</button></li>`; };
+  h += `<div class="navtools"><span class="grouplab" id="wt-lab">Tools</span><ul role="list" aria-labelledby="wt-lab">${WORK_TOOLS.map(toolLi).join("")}</ul></div>`;
+  h += Chat.nav();
+  el.innerHTML = h;
+}
+function setDrawer(open){
+  document.body.classList.toggle("nav-open", open);
+  const s = document.querySelector(".scrim"); if(s) s.hidden = !open;
+  const b = document.querySelector(".navbtn"); if(b) b.setAttribute("aria-expanded", String(open));
+}
+function openNavForm(kind, cid){
+  navAdd = {kind, clientId:cid || null};
+  if(cid) navOpen.add(cid);
+  setDrawer(matchMedia("(max-width: 900px)").matches);
+  const a = document.activeElement; if(a && $("navBody").contains(a)) a.blur();
+  renderNav();
+  const f = kind === "client" ? $("navClient") : $("navYear-" + cid);
+  if(f){ f.focus(); if(f.select) f.select(); f.scrollIntoView({block:"nearest"}); }
+}
+
+function viewClients(){
+  app.innerHTML = `
+    <div class="head"><div><h1>Clients</h1><p>Each client is a folder. Open one to pick a plan year and work on its benefit summaries, contribution analysis and census.</p></div></div>
+    <div id="clientList"></div>`;
+  listClients();
+}
+function listClients(){
+  const el = $("clientList"); if(!el) return;
+  if(!loaded.clients){ el.innerHTML = `<div class="empty">${dbState === "loading" ? "Loading clients…" : "The shared client list is not available right now."}</div>`; return; }
+  if(!data.clients.length){ el.innerHTML = `<div class="empty"><p>No clients yet. Each client you add becomes a folder here and in the sidebar.</p><button class="btn primary" type="button" data-act="nav-add-client">New client</button></div>`; return; }
+  const sorted = [...data.clients].sort((a,b) => a.name.localeCompare(b.name));
+  el.innerHTML = `<div class="folders">` + sorted.map(c => {
+    const ys = data.years.filter(y => y.clientId === c.id).length;
+    const ps = data.plans.filter(p => p.clientId === c.id).length;
+    return `<button type="button" class="folder ${hueClass(c.id)}" data-act="open-client" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><span class="meta"><span>${plural(ys,"plan year")}</span><span>${plural(ps,"plan")}</span></span></button>`;
+  }).join("") + `</div>`;
+}
+
+function viewClient(){
+  const c = client();
+  app.innerHTML = `
+    <div class="head"><div><h1>${esc(c ? c.name : "Client")}</h1><p>Choose a plan year.</p></div></div>
+    <div id="yearList"></div>`;
+  listYears();
+}
+function listYears(){
+  const el = $("yearList"); if(!el) return;
+  if(!loaded.years){ el.innerHTML = `<div class="empty">Loading plan years…</div>`; return; }
+  const ys = data.years.filter(y => y.clientId === state.clientId).sort(byYear);
+  if(!ys.length){ el.innerHTML = `<div class="empty"><p>No plan years yet.</p><button class="btn primary" type="button" data-act="nav-add-year" data-id="${esc(state.clientId)}">Add plan year</button></div>`; return; }
+  el.innerHTML = `<div class="years">` + ys.map(y =>
+    `<button type="button" class="year" data-act="open-year" data-id="${esc(y.id)}" data-client="${esc(y.clientId)}"><b${yearLabel(y).length > 9 ? ' class="long"' : ""}>${esc(yearLabel(y))}</b><span>${plural(plansFor(y.id).length,"benefit summary plan")}</span></button>`
+  ).join("") + `</div>`;
+}
+
+// The menu a plan year opens to: one card per tool, the same places the sidebar lists.
+function viewYearHome(){
+  const c = client(), y = year(); if(!y){ app.innerHTML = ""; return; }
+  const np = plansFor(y.id).length, nc = (data.censuses || []).filter(x => x.yearId === y.id).length;
+  const card = (act, sec, title, text, status) => `<button type="button" class="toolcard" data-act="${act}"${act === "nav-tool" ? ` data-id="${esc(y.id)}" data-client="${esc(y.clientId)}" data-sec="${sec}"` : ""}>
+    <b>${title}</b><span class="tc-text">${text}</span><span class="tc-status">${status}</span></button>`;
+  app.innerHTML = `<div class="head"><div><h1>${esc(c ? c.name : "")} <span class="yr">${esc(yearLabel(y))}</span></h1><p>Pick a tool to work on this plan year. You can also pick one from the sidebar.</p></div></div>
+    <div class="toolgrid">
+      ${card("nav-tool", "summaries", "Benefit summaries", "Upload carrier PDFs for medical, dental, vision, life and more, check the values against their sources, and compare plans side by side.", !loaded.plans ? "Loading…" : np ? plural(np, "plan") + " saved" : "No plans yet")}
+      ${card("nav-tool", "contributions", "Contribution analysis", "Set what the employer pays, see what employees pay per paycheck, and compare scenarios such as the renewal.", (n => n ? plural(n, "scenario") : "Not started yet")(Contrib.count(y.id)))}
+      ${card("nav-tool", "census", "Census", "Clean a messy census into member and subscriber lists and enrollment counts by plan and tier.", nc ? plural(nc, "saved census").replace("censuss", "censuses") : "None saved yet")}
+      ${card("nav-tool", "marketing", "Marketing", "Compare proposed plans with the current ones, line by line, with what's better or worse and the cost difference.", (() => { const n = Marketing.count(y.id), g = Marketing.groupsFor(y.id).length; return n ? plural(n, "proposed plan") : g ? plural(g, "group") : "Nothing marketed yet"; })())}
+      ${card("nav-tool", "benchmark", "Benchmarking", "See how plan designs, premiums and contributions compare with similar employers, using federal data or your own.", ((c && c.profile) || {}).state ? "Ready to compare" : "Needs state, size and industry")}
+      ${card("nav-tool", "guides", "Enrollment guides", "Make a benefits guide for employees from this year's plans and costs, edit it page by page, and export it to PowerPoint.", (n => n ? plural(n, "guide") + " saved" : "None yet")(OE.count("guide", y.id)))}
+      ${card("nav-tool", "decks", "Enrollment presentations", "Make slides with speaker notes for the open enrollment meeting, in the client's colors.", (n => n ? plural(n, "presentation") + " saved" : "None yet")(OE.count("deck", y.id)))}
+    </div>`;
+  Chat.paint();
+}
+function viewTool(){ app.innerHTML = `<div id="yearBody"></div>`; paintTool(); }
+function paintTool(){ const el = $("yearBody"); if(el) el.innerHTML = state.tool === "studio" ? Studio.panel() : Contracts.panel(); Chat.paint(); }
+function viewYear(){
+  app.innerHTML = `<div id="yearBody"></div>`;
+  viewYearBody();
+}
+function viewYearBody(){ viewYearBodyMain(); Chat.paint(); }
+function viewYearBodyMain(){
+  const el = $("yearBody"); if(!el) return;
+  const c = client(), y = year(), plans = y ? plansFor(y.id) : [];
+  let panel;
+  if(state.section === "summaries"){
+    panel = `<div class="panelhead"><h2>Benefit summaries</h2><div class="cx-actions">${plans.length ? `<button class="btn" type="button" data-act="pm-export">Export to Excel</button>` : ""}<button class="btn primary" type="button" data-act="upload">Upload benefit summary</button></div></div>` +
+      (!loaded.plans ? `<div class="empty">Loading plans…</div>` :
+       covTabsHtml(plans) + planTabs(plansOfCov(plans, currentCov())));
+  } else if(state.section === "marketing"){
+    panel = Marketing.panel(c, y);
+  } else if(state.section === "contributions"){
+    panel = Contrib.panel(c, y);
+  } else if(state.section === "guides" || state.section === "decks"){
+    panel = OE.panel();
+    if(OE.openId()){ el.innerHTML = panel; return; }   // an open guide or presentation gets the whole screen
+  } else if(state.section === "benchmark"){
+    panel = Bench.panel(c, y);
+
+  } else {
+    panel = Census.panel(c, y);
+  }
+  el.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="head"><div><h1>${esc(c ? c.name : "")} <span class="yr">${esc(y ? y.year : "")}</span></h1></div></div>
+      ${panel}
+    </div>`;
+}
+function planTabs(plans){
+  const cov = currentCov();
+  if(!plans.length) return `<div class="empty"><p>No ${esc(covLower(cov))} plans saved for this year. Upload a benefit summary, and every plan in it is sorted into its coverage tab.</p>
+    <button type="button" class="btn small" data-act="manual">Enter ${/^[aeiou]/i.test(covLower(cov)) ? "an" : "a"} ${esc(covLower(cov))} plan by hand</button> ${covRemoveHtml(cov)}</div>`;
+  const groups = {};
+  for(const p of plans){ const k = catOf(p); (groups[k] = groups[k] || []).push(p); }
+  const order = typeOrder(cov).filter(k => groups[k]);
+  if(!order.includes(state.planTab)) state.planTab = order[0];
+  return (COV[cov].types.length ? `<div class="ptabs" role="tablist" aria-label="Plan type">${order.map(k =>
+      `<button type="button" role="tab" class="ptab" aria-selected="${state.planTab === k}" data-act="plantab" data-id="${k}">${k}<span class="n">${groups[k].length}</span></button>`).join("")}</div>` : "") +
+    compareGrid(groups[state.planTab], layoutFor(state.yearId, cov)) + Premium.block(groups[state.planTab], plans);
+}
+function cell(e){
+  return e && e.value ? `<span class="val">${esc(e.value)}</span>` : `<span class="val nil">—</span>`;
+}
+function compareGrid(plans, L){
+  // Each plan spans its own network columns (In-network, Out-of-network, and any an analyst added).
+  const cols = p => p.columns && p.columns.length ? p.columns : [{...COL_IN}];
+  const width = plans.reduce((n, p) => n + cols(p).length, 0);
+  let h = `<div class="scroll"><table class="cmp net"><thead><tr><th class="rowlab" rowspan="2">Benefit</th>` + plans.map(p => `
+    <th class="pgrp first" data-planhead="${esc(p.id)}" colspan="${cols(p).length}"><div class="pname">${esc(p.planName || "Untitled plan")}</div>
+      <div class="psub">${esc(p.carrier || "Carrier not set")}</div>
+      ${p.sourceFile ? `<div class="psub">From ${esc(p.sourceFile)}</div>` : ""}
+      <div class="acts"><button type="button" class="btn small" data-act="edit-plan" data-id="${esc(p.id)}">Edit</button>
+      <button type="button" class="btn small danger" data-act="del-plan" data-id="${esc(p.id)}">${confirmDel === p.id ? "Confirm remove" : "Remove"}</button></div></th>`).join("") +
+    `</tr><tr class="colrow">` + plans.map(p => cols(p).map((c, j) => `<th class="${j ? "" : "first"}" scope="col" data-col="${esc(p.id)}|${esc(c.id)}">${esc(colLabel(c))}</th>`).join("")).join("") + `</tr></thead><tbody>`;
+  for(const s of L.sections){
+    h += `<tr class="grouprow"><td class="rowlab" data-seclab="${esc(s.id)}" style="background:var(--sunk);color:var(--ink);font-weight:700">${esc(secLabel(s))}</td><td colspan="${width}"></td></tr>`;
+    for(const r of s.rows){
+      h += `<tr><td class="rowlab" data-rowlab="${esc(r.key)}">${esc(rowLabel(r))}</td>` + plans.map(p => {
+        const row = entryRow(p, r);
+        return cols(p).map((c, j) => `<td${j ? "" : ` class="first"`} data-cell="${esc(p.id)}|${esc(r.key)}|${esc(c.id)}">${row ? cell(row[c.id]) : `<span class="val nil">—</span>`}</td>`).join("");
+      }).join("") + `</tr>`;
+    }
+  }
+  return h + `</tbody></table></div>`;
+}
+
+function viewUpload(){
+  const c = client(), y = year(), mkUp = state.section === "marketing" ? Marketing.groupsFor(state.yearId).find(g => g.id === state.mkGroup) : null;
+  app.innerHTML = `
+    <div class="head"><div><h1>${mkUp ? "Upload a proposed plan" : "Upload a benefit summary"}</h1><p>${mkUp ? `Drop the benefit summary for a plan you're marketing. It's added to ${esc(mkUp.name || "the group")} and compared with ${esc(c ? c.name : "")}'s current plans.` : `Drop the PDF for ${esc(c ? c.name : "")} ${esc(y ? y.year : "")}.`} Medical, dental, vision, life and any other coverage in it are sorted into their own tabs. You review and edit before anything is saved.</p></div></div>
+    <label class="drop" id="drop" for="pdfFile">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 5H13a3 3 0 0 0-3 3v32a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3V15z"/><path d="M28 5v10h10"/><path d="M24 35V23m-5 5 5-5 5 5"/></svg>
+      <b>Drop a PDF here, or choose a file</b>
+      <span>SBCs, carrier summaries, proposals and full benefit guides. Up to ${MAX_PAGES} pages are read.</span>
+      <input type="file" id="pdfFile" accept="application/pdf,.pdf">
+    </label>
+    <div id="upStatus"></div>
+    <div><button class="btn" type="button" data-act="manual">Enter a plan by hand instead</button></div>`;
+  drawJob();
+}
+function drawJob(){
+  const el = $("upStatus"); if(!el) return;
+  if(!job){ el.innerHTML = ""; return; }
+  const steps = ["Reading the PDF","Sorting and extracting with Claude","Preparing review"];
+  let h = `<p style="margin:0 0 8px;font-weight:500">${esc(job.file)}</p><ul class="steps">` + steps.map((s,i) =>
+    `<li class="${i < job.step ? "done" : i === job.step && !job.error ? "on" : ""}"><span class="dot"></span>${esc(s)}${i === job.step && job.note ? ", " + esc(job.note) : ""}</li>`).join("") + `</ul>`;
+  if(job.error) h += `<div class="notice bad" style="margin-top:10px">${esc(job.error)}</div>`;
+  el.innerHTML = h;
+}
+
+function citeBlock(e, sideLabel){
+  let h = `<div class="cite"><h4>${esc(sideLabel)}${e.page ? `<span class="pg">Page ${esc(e.page)}</span>` : ""}</h4>`;
+  if(e.page || e.quote){
+    h += e.quote ? `<q>${esc(e.quote)}</q>` : `<span class="nil">No quoted text</span>`;
+  } else h += `<span class="nil">No source. ${e.value ? "Entered by hand." : "Not found in the document."}</span>`;
+  if(e.edited) h += `<span class="ed">Edited. Extracted value was ${e.orig ? "“" + esc(e.orig) + "”" : "blank"}.</span>`;
+  return h + `</div>`;
+}
+function sourceNote(p){
+  if(draftFile) return "Source: " + draftFile.name;
+  if(p.pdfAssetId) return "Source: " + (p.sourceFile || "stored PDF");
+  return "No PDF attached. Choose one to re-extract.";
+}
+const UP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>';
+const DOWN_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10M4 9l4 4 4-4"/></svg>';
+let layArmed = null;   // section waiting for a second click to remove
+function viewReview(){ viewReviewMain(); Chat.paint(); }
+function viewReviewMain(){
+  const d = state.draft, c = client(), y = year(), editing = !!d.editId;
+  let h = `<div class="head"><div><h1>${editing ? (d.mk ? "Edit proposed plan" : "Edit plan") : d.mk ? "Review proposed plans" : "Review extraction"}</h1>
+    <p>${editing ? "Change any value, then save." : `${plural(d.plans.length,"plan")} found in ${esc(d.sourceFile || "your entry")}. Check each value against its source and fix anything that is off.`} Sections and rows are shared by every plan of the same coverage in ${esc(y ? yearLabel(y) : "this year")}. After adding a row or column, Re-extract fills the empty cells from the PDF and leaves your edits alone.</p></div>
+    ${editing ? "" : `<button class="btn" type="button" data-act="add-blank">Add another plan</button>`}</div>`;
+  d.plans.forEach((p, i) => {
+    const cov = covOf(p), L = draftLayout(d, cov), rows = layoutRows(L), types = COV[cov].types;
+    const ncol = p.columns.length, span = ncol + 2;
+    h += `<section class="plan"><div class="planhead">
+      <label class="wide">Plan name<input class="field" id="p${i}-planName" data-p="${i}" data-f="planName" value="${esc(p.planName)}" placeholder="e.g. Gold PPO 1500" maxlength="160"></label>
+      <label>Carrier<input class="field" id="p${i}-carrier" data-p="${i}" data-f="carrier" value="${esc(p.carrier)}" placeholder="e.g. Anthem" maxlength="120"></label>
+      <label>Coverage<select class="field" id="p${i}-coverage" data-p="${i}" data-f="coverage">${COVERAGES.map(k => `<option value="${k.id}"${k.id === cov ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
+      ${types.length ? `<label>Plan type<select class="field" id="p${i}-planType" data-p="${i}" data-f="planType">${[...types, ""].map(t => `<option value="${t}"${(p.planType || "") === t ? " selected" : ""}>${t || "Other"}</option>`).join("")}</select></label>` : ""}
+      ${!editing && d.plans.length > 1 ? `<button class="btn small danger" type="button" data-act="drop-draft" data-id="${i}">Remove plan</button>` : ""}
+    </div><div style="overflow-x:auto"><table class="edit"><thead><tr><th>Benefit</th>` +
+      p.columns.map(col => `<th class="colh"><div class="colh-in"><input class="colname" id="p${i}-col-${col.id}" data-p="${i}" data-col="${col.id}" value="${esc(col.name)}" placeholder="Column name" maxlength="60" aria-label="Column name">${ncol > 1 ? `<button type="button" class="iconbtn" data-act="del-col" data-p="${i}" data-id="${col.id}" aria-label="Remove column ${esc(colLabel(col))}" title="Remove column">${X_ICON}</button>` : ""}</div></th>`).join("") +
+      `<th>Source</th></tr></thead><tbody>`;
+    L.sections.forEach((s, si) => {
+      h += `<tr class="grouprow secrow"><td colspan="${span}"><div class="secin">
+        <input class="secname" id="p${i}-sec-${s.id}" data-p="${i}" data-section="${s.id}" value="${esc(s.name)}" placeholder="Section name" maxlength="80" aria-label="Section name">
+        <span class="secacts">
+          <button type="button" class="iconbtn" data-act="lay-sec-move" data-id="${s.id}" data-dir="-1" aria-label="Move section up" title="Move section up"${si ? "" : " disabled"}>${UP_ICON}</button>
+          <button type="button" class="iconbtn" data-act="lay-sec-move" data-id="${s.id}" data-dir="1" aria-label="Move section down" title="Move section down"${si < L.sections.length - 1 ? "" : " disabled"}>${DOWN_ICON}</button>
+          <button type="button" class="btn small" data-act="lay-add-row" data-id="${s.id}" data-p="${i}">Add row</button>
+          <button type="button" class="btn small danger" data-act="lay-del-sec" data-id="${s.id}">${layArmed === s.id ? `Remove section${s.rows.length ? " and " + plural(s.rows.length, "row") : ""}?` : "Remove"}</button>
+        </span></div></td></tr>`;
+      if(!s.rows.length) h += `<tr><td colspan="${span}" class="emptyrow">No rows in this section yet. Use Add row.</td></tr>`;
+      for(const r of s.rows){
+        const pos = rows.findIndex(x => x.key === r.key);
+        const row = p.benefits[r.key], cid = `c${i}-${r.key}`, open = openCites.has(cid), b = BENEFIT[r.key];
+        h += `<tr><td class="lab"><div class="rowin"><input class="rowname" id="p${i}-row-${r.key}" data-p="${i}" data-row="${r.key}" value="${esc(r.label)}" placeholder="Benefit, e.g. Urgent care" maxlength="80" aria-label="Benefit name">
+            <span class="rowacts">
+              <button type="button" class="iconbtn" data-act="lay-row-move" data-id="${r.key}" data-dir="-1" aria-label="Move ${esc(rowLabel(r))} up" title="Move up"${pos ? "" : " disabled"}>${UP_ICON}</button>
+              <button type="button" class="iconbtn" data-act="lay-row-move" data-id="${r.key}" data-dir="1" aria-label="Move ${esc(rowLabel(r))} down" title="Move down"${pos < rows.length - 1 ? "" : " disabled"}>${DOWN_ICON}</button>
+              <button type="button" class="iconbtn" data-act="lay-del-row" data-id="${r.key}" aria-label="Remove row ${esc(rowLabel(r))}" title="Remove row">${X_ICON}</button>
+            </span></div>${b && b.hint && sameLabel(r.label, b.label) ? `<small>${esc(b.hint)}</small>` : ""}</td>` +
+          p.columns.map(col => `<td><input class="v${row[col.id].edited ? " changed" : ""}" id="p${i}-${r.key}-${col.id}" data-p="${i}" data-k="${r.key}" data-n="${col.id}" value="${esc(row[col.id].value)}" placeholder="Not found" aria-label="${esc(secLabel(s) + " " + rowLabel(r) + ", " + colLabel(col))}" maxlength="200"></td>`).join("") +
+          `<td><button type="button" class="src" aria-expanded="${open}" data-act="cite" data-id="${cid}">Source</button></td></tr>
+          <tr class="citerow" id="${cid}"${open ? "" : " hidden"}><td colspan="${span}"><div class="cites">${p.columns.map(col => `<div id="${cid}-${col.id}">${citeBlock(row[col.id], colLabel(col))}</div>`).join("")}</div></td></tr>`;
+      }
+    });
+    h += `</tbody></table></div>
+      <div class="planfoot">
+        <div><button class="btn small" type="button" data-act="lay-add-sec" data-p="${i}">Add section</button><button class="btn small" type="button" data-act="add-col" data-id="${i}">Add column</button></div>
+        <div><span class="rxstatus" id="rx${i}" role="status">${esc(rxStatus[i] || sourceNote(p))}</span>
+          <button class="btn small" type="button" data-act="pick-pdf" data-id="${i}">${draftFile || p.pdfAssetId ? "Use a different PDF" : "Choose PDF"}</button>
+          <button class="btn small rx" type="button" data-act="reextract" data-id="${i}"${rxBusy ? " disabled" : ""}>Re-extract empty cells</button></div>
+      </div></section>`;
+  });
+  h += `<input type="file" id="reFile" accept="application/pdf,.pdf" hidden>
+    <div class="savebar"><span>${editing ? "Saving updates this plan and the year's layout for everyone." : `Saving to ${esc(c ? c.name : "")}, plan year ${esc(y ? yearLabel(y) : "")}`}</span>
+    <div><button class="btn" type="button" data-act="discard">${editing ? "Cancel" : "Discard"}</button>
+    <button class="btn primary" type="button" data-act="save-draft" id="saveBtn">${editing ? "Save changes" : `Add ${plural(d.plans.length,"plan")} to ${esc(c ? c.name : "client")}`}</button></div></div>`;
+  app.innerHTML = h;
+}
+// Layout edits on the review screen. They apply to the draft and are saved with it.
+function layoutEdit(act, t){
+  const d = state.draft; if(!d) return;
+  const id = t.dataset.id, dir = +t.dataset.dir || 0;
+  const cov = act === "lay-add-sec" ? covOf(d.plans[+t.dataset.p]) : draftCovOf(d, s => s.id === id || s.rows.some(r => r.key === id));
+  if(!cov) return;
+  const L = d.layouts[cov], same = plansOfCov(d.plans, cov);
+  let focus = null;
+  if(act !== "lay-del-sec") layArmed = null;
+  if(act === "lay-add-sec"){
+    const s = {id:newKey("s"), name:"", rows:[]};
+    L.sections.push(s); focus = `p${t.dataset.p}-sec-${s.id}`;
+  } else if(act === "lay-add-row"){
+    const s = L.sections.find(x => x.id === id); if(!s) return;
+    const key = newKey("r"); s.rows.push({key, label:""});
+    for(const p of same) alignPlan(p, L);
+    focus = `p${t.dataset.p}-row-${key}`;
+  } else if(act === "lay-del-row"){
+    for(const s of L.sections) s.rows = s.rows.filter(r => r.key !== id);
+    for(const p of d.plans) delete p.benefits[id];
+  } else if(act === "lay-del-sec"){
+    const s = L.sections.find(x => x.id === id); if(!s) return;
+    if(s.rows.length && layArmed !== id){ layArmed = id; viewReview(); return; }
+    layArmed = null;
+    L.sections = L.sections.filter(x => x !== s);
+    for(const p of d.plans) for(const r of s.rows) delete p.benefits[r.key];
+  } else if(act === "lay-sec-move"){
+    const i = L.sections.findIndex(x => x.id === id), j = i + dir;
+    if(i < 0 || j < 0 || j >= L.sections.length) return;
+    [L.sections[i], L.sections[j]] = [L.sections[j], L.sections[i]];
+    focus = t.id || null;
+  } else if(act === "lay-row-move"){
+    // Moving past the first or last row of a section carries the row into the next section.
+    const si = L.sections.findIndex(s => s.rows.some(r => r.key === id)); if(si < 0) return;
+    const s = L.sections[si], ri = s.rows.findIndex(r => r.key === id), row = s.rows[ri];
+    if(dir < 0 && ri > 0) [s.rows[ri - 1], s.rows[ri]] = [s.rows[ri], s.rows[ri - 1]];
+    else if(dir > 0 && ri < s.rows.length - 1) [s.rows[ri + 1], s.rows[ri]] = [s.rows[ri], s.rows[ri + 1]];
+    else {
+      const ti = si + dir;
+      if(ti < 0 || ti >= L.sections.length) return;
+      s.rows.splice(ri, 1);
+      if(dir < 0) L.sections[ti].rows.push(row); else L.sections[ti].rows.unshift(row);
+    }
+  }
+  d.dirty.add(cov);
+  const keep = act.endsWith("-move") ? `[data-act="${act}"][data-id="${id}"][data-dir="${dir}"]` : null;
+  viewReview();
+  if(focus) $(focus)?.focus();
+  else if(keep){ const b = document.querySelector(keep); if(b && !b.disabled) b.focus(); }
+}
+
+/* ---------- writes ---------- */
+async function write(path, value){
+  if(!db){ notice("You need to be signed in with edit access to save to the shared workspace.", true); return false; }
+  try{ await db.doc(path).set(value); notice(""); return true; }
+  catch(e){ notice("That could not be saved. " + (e && e.message ? e.message : "You may not have edit access to this workspace."), true); return false; }
+}
+async function addClient(form){
+  const inp = form.querySelector("input"), name = inp.value.trim();
+  if(!name){ inp.focus(); return; }
+  if(data.clients.some(c => c.name.toLowerCase() === name.toLowerCase())){ notice("A client named “" + name + "” already exists."); inp.focus(); return; }
+  const id = uid(), doc = {id, name, createdAt:Date.now()};
+  if(!(await write("clients/" + id, doc))) return;
+  if(!data.clients.some(c => c.id === id)) data.clients.push(doc);
+  navAdd = null; inp.blur();
+  go({view:"client", clientId:id, yearId:null, draft:null});
+}
+async function addYear(form){
+  const cid = form.dataset.client, inp = form.querySelector("input"), yr = inp.value.replace(/\s+/g," ").trim().slice(0,40);
+  if(!yr){ notice("Enter a plan year, such as 2027 or 2026-2027."); inp.focus(); return; }
+  if(data.years.some(y => y.clientId === cid && sameYear(yearLabel(y), yr))){ notice("Plan year " + yr + " already exists for this client."); inp.focus(); return; }
+  const id = uid(), doc = {id, clientId:cid, year:yr, createdAt:Date.now()};
+  if(!(await write("years/" + id, doc))) return;
+  if(!data.years.some(y => y.id === id)) data.years.push(doc);
+  navAdd = null; inp.blur();
+  go({view:"yearhome", clientId:cid, yearId:id, section:"summaries", draft:null});
+}
+// Upload the draft's PDF once and point every plan from it at the stored copy. Returns false if it could not be stored.
+async function storePdf(d){
+  if(!draftFile || !d.plans.some(p => !p.pdfAssetId)) return true;
+  let assets = null; try{ assets = await window.claude?.use?.("assets"); }catch(e){}
+  if(!assets) return false;
+  try{
+    const r = await assets.upload(draftFile);
+    for(const p of d.plans) if(!p.pdfAssetId) p.pdfAssetId = r.id;
+    assetFiles.set(r.id, draftFile);
+    return true;
+  }catch(e){ return false; }
+}
+async function saveDraft(){
+  // Whatever goes wrong, say so and give the button back; plans already saved keep their id, so trying again never doubles them.
+  try{ await saveDraftMain(); }
+  catch(e){ console.error("Saving the reviewed plans failed", e); notice("These plans could not all be saved. " + ((e && e.message) || "") + " Try saving again.", true); const b = $("saveBtn"); if(b){ b.disabled = false; b.textContent = "Try saving again"; } }
+}
+async function saveDraftMain(){
+  const d = state.draft, btn = $("saveBtn");
+  btn.disabled = true; btn.textContent = "Saving…";
+  const stored = await storePdf(d);
+  const now = Date.now();
+  const covs = new Set([...d.dirty, ...d.plans.map(covOf)]);
+  for(const cov of covs){
+    const lid = layoutId(state.yearId, cov);
+    if(!d.dirty.has(cov) && data.layouts.some(l => l.id === lid)) continue;
+    const doc = {id:lid, yearId:state.yearId, clientId:state.clientId, sections:cleanLayout(draftLayout(d, cov)).sections, updatedAt:now};
+    if(cov !== "medical") doc.coverage = cov;
+    if(!(await write("layouts/" + lid, doc))){ btn.disabled = false; btn.textContent = d.editId ? "Save changes" : "Try saving again"; return; }
+    const i = data.layouts.findIndex(l => l.id === lid);
+    if(i >= 0) data.layouts[i] = doc; else data.layouts.push(doc);
+  }
+  for(const p of d.plans){
+    const doc = cleanPlan(p, d.sourceFile);
+    const keys = new Set(layoutRows(draftLayout(d, covOf(p))).map(r => r.key));
+    for(const k in doc.benefits) if(!keys.has(k)) delete doc.benefits[k];
+    delete doc.legacyRows;
+    if(!doc.planName) doc.planName = "Untitled plan";
+    const existing = d.editId ? data.plans.find(x => x.id === d.editId) : null;
+    if(existing && covOf(existing) === covOf(p)){ for(const f of ["tierCount","rates","enroll","censusPlan","vols","rateUnit"]) if(existing[f] !== undefined) doc[f] = existing[f]; }   // edited on the grid, not here
+    if(d.mk){ doc.role = "option"; doc.groupId = d.mk.groupId; } else { delete doc.role; delete doc.groupId; }
+    const id = d.editId || p.saveId || (p.saveId = uid());
+    Object.assign(doc, {id, clientId:state.clientId, yearId:state.yearId, createdAt:existing ? existing.createdAt : now + d.plans.indexOf(p), updatedAt:now});
+    if(!(await write("plans/" + id, doc))){ btn.disabled = false; btn.textContent = d.editId ? "Save changes" : "Try saving again"; return; }
+  }
+  // Stay on the coverage tab the person came from when one of these plans belongs there.
+  const land = d.plans.find(p => covOf(p) === state.cov) || d.plans[0], cov = covOf(land), tab = catOf(land);
+  go(d.mk ? {view:"year", section:"marketing", mkGroup:d.mk.groupId, cov, mkTab:tab, draft:null} : {view:"year", section:"summaries", cov, planTab:tab, draft:null});
+  if(!stored) notice("Saved. The PDF could not be stored with the plan, so Re-extract will ask you to choose the file again.");
+}
+async function deletePlan(id){
+  if(confirmDel !== id){ confirmDel = id; viewYearBody(); return; }
+  confirmDel = null;
+  if(!db){ notice("You need edit access to remove a plan.", true); return; }
+  try{ await db.doc("plans/" + id).delete(); }
+  catch(e){ notice("That plan could not be removed. " + (e && e.message || ""), true); }
+}
+
+/* ---------- delete a plan year ---------- */
+// Everything saved for the year goes: plans, censuses and their rows, the layout, the year's rules, then the year itself.
+// The year record goes last, so a failed delete leaves it visible to try again.
+function askDeleteYear(yearId, opener){
+  const y = data.years.find(x => x.id === yearId); if(!y) return;
+  const c = data.clients.find(x => x.id === y.clientId), np = plansFor(y.id).length, nc = (data.censuses || []).filter(x => x.yearId === y.id).length;
+  const rd = Rules.docOf(Rules.keyFor("year", y.id)), hasRules = !!(rd && rd.text && rd.text.trim());
+  const ns = Contrib.count(y.id), nm = Marketing.count(y.id), ng = Marketing.groupsFor(y.id).length;
+  const items = [np ? `${np} saved plan${np === 1 ? "" : "s"} with their values and sources` : "", ng ? `${ng} marketing group${ng === 1 ? "" : "s"}${nm ? ` with ${nm} proposed plan${nm === 1 ? "" : "s"}` : ""}` : "", ns ? plural(ns, "contribution scenario") : "", OE.count("guide", y.id) ? plural(OE.count("guide", y.id), "enrollment guide") : "", OE.count("deck", y.id) ? plural(OE.count("deck", y.id), "enrollment presentation") : "", nc ? `${nc} saved census${nc === 1 ? "" : "es"}` : "", np || nc ? "rates, enrollment and premium" : "", hasRules ? "this year's rules" : "", "the layout"].filter(Boolean);
+  document.getElementById("delDlg")?.remove();
+  const dlg = document.createElement("dialog");
+  dlg.id = "delDlg"; dlg.className = "dlg"; dlg.setAttribute("aria-labelledby", "delTitle");
+  dlg.innerHTML = `<form method="dialog"><h2 id="delTitle">Delete plan year ${esc(yearLabel(y))}?</h2>
+    <p>The ${esc(yearLabel(y))} plan year for ${esc(c ? c.name : "this client")} and everything in it will be deleted for the whole team:</p>
+    <ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>
+    <p><b>This can't be undone.</b></p>
+    <p class="dlg-err" id="delErr" role="alert" hidden></p>
+    <div class="dlg-acts"><button type="button" class="btn" id="delNo" autofocus>Cancel</button><button type="button" class="btn danger solid" id="delYes">Delete plan year</button></div></form>`;
+  document.body.appendChild(dlg);
+  const close = () => { dlg.close(); dlg.remove(); if(opener && document.body.contains(opener)) opener.focus(); };
+  dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  dlg.addEventListener("click", e => { if(e.target === dlg) close(); });
+  dlg.querySelector("#delNo").onclick = close;
+  dlg.querySelector("#delYes").onclick = async ev => {
+    const b = ev.currentTarget, err = dlg.querySelector("#delErr");
+    b.disabled = true; b.textContent = "Deleting…"; err.hidden = true; dlg.querySelector("#delNo").disabled = true;
+    try{ await deleteYear(y.id); dlg.close(); dlg.remove(); }
+    catch(e){ err.textContent = "The plan year could not be fully deleted. " + ((e && e.message) || "You may not have edit access.") + " Nothing else was changed; try again."; err.hidden = false; b.disabled = false; b.textContent = "Try again"; dlg.querySelector("#delNo").disabled = false; }
+  };
+  dlg.showModal();
+}
+async function deleteYear(yearId){
+  if(!db) throw new Error("The shared workspace is not available in this view.");
+  const y = data.years.find(x => x.id === yearId); if(!y) return;
+  const cid = y.clientId;
+  for(const cx of (data.censuses || []).filter(x => x.yearId === yearId)){
+    const snap = await db.collection("censusrows").where("censusId", "==", cx.id).get();
+    for(const d of snap.docs) await db.doc("censusrows/" + d.id).delete();
+    await db.doc("censuses/" + cx.id).delete();
+  }
+  await Marketing.dropYear(yearId);
+  await Contrib.dropYear(yearId);
+  await OE.dropYear(yearId);
+  for(const p of plansFor(yearId)) await db.doc("plans/" + p.id).delete();
+  for(const l of data.layouts.filter(x => x.id === yearId || x.yearId === yearId)) await db.doc("layouts/" + l.id).delete();
+  if(Rules.docOf(Rules.keyFor("year", yearId))) await db.doc("rules/" + Rules.keyFor("year", yearId)).delete();
+  await db.doc("years/" + yearId).delete();
+  navOpen.delete(yearId);
+  if(state.yearId === yearId){ job = null; Census.reset(); Rules.leave(); go({view:"client", clientId:cid, yearId:null, draft:null}); }
+  notice(`Plan year ${yearLabel(y)} was deleted.`);
+}
+
+/* ---------- extraction ---------- */
+async function readPdf(file, onNote){
+  if(!window.pdfjsLib) throw new Error("The PDF reader did not load. Reload the page and try again.");
+  const pdf = await pdfjsLib.getDocument({data:await file.arrayBuffer(), isEvalSupported:false}).promise;
+  const n = Math.min(pdf.numPages, MAX_PAGES);
+  let text = "", chars = 0;
+  for(let i = 1; i <= n; i++){
+    onNote && onNote("page " + i + " of " + n);
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    const t = tc.items.map(it => it.str + (it.hasEOL ? "\n" : " ")).join("").replace(/[ \t]+/g," ").trim();
+    chars += t.length;
+    text += "\n=== PAGE " + i + " ===\n" + t + "\n";
+  }
+  return {pdf, pages:n, total:pdf.numPages, text:text.slice(0, MAX_CHARS), chars};
+}
+// Parse each PDF once per visit.
+function docFor(file, onNote){
+  if(!docCache.has(file)) docCache.set(file, readPdf(file, onNote).catch(e => { docCache.delete(file); throw e; }));
+  return docCache.get(file);
+}
+async function pageImages(pdf, count, onNote){
+  const blobs = [];
+  for(let i = 1; i <= count; i++){
+    onNote && onNote("scanned page " + i + " of " + count);
+    const page = await pdf.getPage(i);
+    const vp = page.getViewport({scale:1.6});
+    const cv = document.createElement("canvas"); cv.width = vp.width; cv.height = vp.height;
+    await page.render({canvasContext:cv.getContext("2d"), viewport:vp}).promise;
+    blobs.push(await new Promise(r => cv.toBlob(r, "image/jpeg", 0.8)));
+  }
+  return blobs.filter(Boolean);
+}
+// Send the document to Claude as text, or as page images when it has no text layer.
+async function askClaude(doc, prompt, onNote){
+  const sample = await window.claude?.use?.("sample");
+  if(!sample) throw new Error("Claude extraction is not available in this view. Open the page signed in to claude.ai.");
+  if(doc.chars >= 300) return sample.json(prompt("DOCUMENT TEXT (" + doc.pages + " pages):\n" + doc.text), {modelTier:"default"});
+  let lim = {}; try{ lim = await sample.limits(); }catch(e){}
+  if(!lim || !lim.images) throw new Error("This PDF looks scanned (it has no readable text), and image reading is not available here. Use a text-based PDF, or enter the values by hand.");
+  const max = lim.images.maxCount || (typeof lim.images === "number" ? lim.images : 8);
+  const imgs = await pageImages(doc.pdf, Math.min(doc.pages, max), onNote);
+  return sample.json(prompt("The document is attached as page images, in order. Image 1 is page 1."), {modelTier:"default", images:imgs});
+}
+function errText(e, fallback){
+  const code = e && e.code;
+  return code === "not_granted" ? "Extraction needs your permission to ask Claude. Try again and allow it."
+    : code === "rate_limited" ? "You have reached a usage limit. Wait a few minutes and try again."
+    : (e && e.message) || fallback;
+}
+const VALUE_RULES = `- "value" is short and as printed, e.g. "$1,500", "$30 copay", "20% after deductible", "Not covered", "No charge".
+- "page" is the page number where you found it.
+- "quote" is the exact text from the document that supports the value, copied verbatim, at most 200 characters.
+- Give only what the row asks for, without repeating the row's name: "$500", not "$500: Family".
+- If the document does not state it, use "value":"", "page":null, "quote":"". Never guess or infer a value.`;
+function rxPrompt(p, cells, body){
+  const cols = p.columns.map(c => `- column "${c.id}": ${JSON.stringify(colLabel(c))}`).join("\n");
+  const list = cells.map(({r, c}) => `- row "${r.key}" (${rowDesc(r)}), column "${c.id}" (${JSON.stringify(colLabel(c))})`).join("\n");
+  const kind = covLower(covOf(p));
+  return `You fill in missing benefit values for one ${kind} plan from an employee benefits document.
+
+The document may describe several plans. Use only this plan: ${JSON.stringify(p.planName || "the " + kind + " plan")}${p.carrier ? ", carrier " + JSON.stringify(p.carrier) : ""}${p.planType ? ", plan type " + p.planType : ""}.
+
+A benefits analyst set up these columns for the plan. Each is a network tier, cost-share column or class of employees; "Benefit" means the plan's benefit itself. Match each one to the column in the document with the same meaning (for example "In-network", "Tier 1", "Designated provider", "Out-of-network"):
+${cols}
+
+Fill only these cells:
+${list}
+
+For each cell return {"row": row id, "col": column id, "value": string, "page": number or null, "quote": string}:
+${VALUE_RULES}
+
+Return only JSON in this shape: {"cells":[{"row":"","col":"","value":"","page":null,"quote":""}]}
+
+${Rules.block("summaries")}
+
+${body}`;
+}
+async function handleFile(file){
+  if(!file || (job && !job.error)) return;
+  if(file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)){ job = {file:file.name, step:0, error:"That file is not a PDF. Choose the benefit summary as a PDF."}; drawJob(); return; }
+  const mine = job = {file:file.name, step:0};
+  drawJob();
+  const note = n => { mine.note = n; if(job === mine) drawJob(); };
+  try{
+    const doc = await docFor(file, note);
+    job.step = 1; job.note = ""; drawJob();
+    const yearId = state.yearId;
+    const {plans, failed, rowOps, rowErr} = await extractPlans(doc, file.name, cov => layoutFor(yearId, cov), note, yearId);
+    if(job !== mine || state.view !== "upload") return;   // they left while this ran
+    job.step = 2; job.note = ""; drawJob();
+    if(!plans.length) throw new Error("No plans were found in this document. Check that it is a benefit summary, or enter the plan by hand.");
+    job = null;
+    openDraft({sourceFile:file.name, plans, ruleRows:rowOps});
+    draftFile = file;
+    viewReview();
+    const say = [];
+    if(state.draft.ruleSaid.length) say.push(`From your rules: ${state.draft.ruleSaid.join("; ")}.`);
+    if(rowErr) say.push("Your rules may ask for rows that aren't here, because that check didn't finish. Use Re-extract empty cells to try again.");
+    if(failed.length) say.push(`The details could not be read for ${failed.join(", ")}. Those plans are listed with blank cells; use Re-extract empty cells to try again.`);
+    if(doc.total > doc.pages) say.push("Only the first " + doc.pages + " of " + doc.total + " pages were read.");
+    if(say.length) notice(say.join(" "));
+  }catch(e){
+    if(job !== mine) return;
+    job.error = errText(e, "The extraction failed.") + " You can also enter the plan by hand.";
+    drawJob();
+  }
+}
+
+/* ---------- re-extract ---------- */
+// Cells that are blank and were not cleared by hand. Rows still waiting for a name are skipped.
+function emptyCells(p){
+  const out = [];
+  for(const r of layoutRows(draftLayout(state.draft, covOf(p)))){
+    if(!r.label.trim()) continue;
+    for(const c of p.columns){ const e = (p.benefits[r.key] || {})[c.id]; if(e && !e.value.trim() && !e.edited) out.push({r, c}); }
+  }
+  return out;
+}
+function setRx(i, msg){ rxStatus[i] = msg; const el = $("rx" + i); if(el) el.textContent = msg; }
+function setRxBusy(v){ rxBusy = v; document.querySelectorAll("[data-act=reextract]").forEach(b => b.disabled = v); }
+async function fileForPlan(p){
+  if(draftFile) return draftFile;
+  if(assetFiles.has(p.pdfAssetId)) return assetFiles.get(p.pdfAssetId);
+  const res = await fetch("/_blob/" + encodeURIComponent(p.pdfAssetId)).catch(() => null);
+  if(!res || !res.ok) throw new Error("The stored PDF could not be loaded. Use Choose PDF to pick the file again.");
+  const f = new File([await res.blob()], p.sourceFile || "benefit-summary.pdf", {type:"application/pdf"});
+  assetFiles.set(p.pdfAssetId, f);
+  return f;
+}
+// Runs inside the click, so the file picker may open when there is no PDF yet.
+function reextract(i){
+  if(rxBusy) return;
+  const p = state.draft && state.draft.plans[i]; if(!p) return;
+  if(!emptyCells(p).length && !Rules.count("summaries")){ setRx(i, "Every cell has a value. Clear a cell, or add a named row or a column, to re-extract it."); return; }
+  if(!draftFile && !p.pdfAssetId){ pendingRx = i; $("reFile").click(); return; }
+  runReextract(i);
+}
+async function runReextract(i){
+  const d = state.draft, p = d && d.plans[i]; if(!p) return;
+  let said = [];
+  setRxBusy(true);
+  try{
+    if(Rules.count("summaries")){
+      setRx(i, "Checking your rules for rows to add…");
+      const ops = await ruleRows(state.yearId, [covOf(p)], cov => draftLayout(d, cov));
+      if(state.draft !== d) return;
+      said = landRuleRows(d, ops, []); if(said.length) viewReview();
+    }
+    const cells = emptyCells(p), added = said.length ? `From your rules: ${said.join("; ")}. ` : "";
+    if(!cells.length){ setRx(i, added + "Every cell has a value. Clear a cell to re-extract it."); return; }
+    setRx(i, "Reading the PDF…");
+    const file = await fileForPlan(p);
+    const doc = await docFor(file, n => setRx(i, "Reading the PDF, " + n));
+    setRx(i, "Asking Claude for " + plural(cells.length, "empty cell") + "…");
+    const result = await askClaude(doc, body => rxPrompt(p, cells, body), n => setRx(i, "Reading " + n));
+    if(state.draft !== d) return;
+    let filled = 0;
+    for(const g of (result && Array.isArray(result.cells) ? result.cells : [])){
+      if(!g || typeof g !== "object") continue;
+      const row = p.benefits[g.row], e = row && row[g.col];
+      if(!e || e.value.trim() || e.edited) continue;   // never overwrite a value or a hand edit
+      const ce = cleanEntry({value:g.value, page:g.page, quote:g.quote});
+      if(!ce.value) continue;
+      row[g.col] = ce; filled++;
+      const inp = $(`p${i}-${g.row}-${g.col}`); if(inp) inp.value = ce.value;
+      const col = p.columns.find(c => c.id === g.col);
+      const box = $(`c${i}-${g.row}-${g.col}`); if(box) box.innerHTML = citeBlock(ce, colLabel(col));
+    }
+    setRx(i, added + (filled ? `Filled ${plural(filled, "cell")} of ${cells.length}. Check them against their sources.` : `Nothing found in the PDF for the ${plural(cells.length, "empty cell")}.`));
+  }catch(e){
+    setRx(i, errText(e, "Re-extract failed. Try again."));
+  }finally{ setRxBusy(false); }
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-act]"); if(!t) return;
+  const act = t.dataset.act, id = t.dataset.id;
+  // Moving away from an unsaved review, or from an extraction still running, takes a second click.
+  const leaving = ["nav-clients","nav-client","nav-year","open-client","open-year","nav-tool","open-rules","nav-section","open-tool","oe-nav"].includes(act);
+  const guardMsg = !leaving ? "" : state.view === "review" ? "This review isn't saved yet. Click again to leave and discard it, or save it first."
+    : state.view === "upload" && job && !job.error ? "The extraction is still running. Click again to leave and cancel it." : Census.guard() || Rules.guard() || Bench.guard() || Contracts.guard() || Studio.guard() || OE.guard();
+  if(guardMsg){
+    const key = act + ":" + (id || "") + ":" + (t.dataset.sec || "");
+    if(leaveArmed !== key){
+      leaveArmed = key; setDrawer(false);
+      notice(guardMsg);
+      window.scrollTo(0,0); return;
+    }
+    if(state.view === "upload") job = null;
+  }
+  if(leaving){ Census.reset(); Rules.leave(); Bench.reset(); Contracts.reset(); Studio.reset(); OE.reset(); }
+  if(act !== "del-plan" && act !== "cx-open") notice("");
+  if(Chat.click(act, t)) return;
+  if(Census.click(act, t)) return;
+  if(Premium.click(act, t)) return;
+  if(covClick(act, t)) return;
+  if(Rules.click(act, t)) return;
+  if(Marketing.click(act, t)) return;
+  if(Contrib.click(act, t)) return;
+  if(Bench.click(act, t)) return;
+  if(Contracts.click(act, t)) return;
+  if(Studio.click(act, t)) return;
+  if(OE.click(act, t)) return;
+  // The client and plan year stay set, so the chat keeps its place while a tool is open.
+  if(act === "open-tool") go({view:"tools", tool:id, draft:null});
+  else if(act === "nav-clients") go({view:"clients", clientId:null, yearId:null, draft:null});
+  else if(act === "nav-client") go({view:"client", yearId:null, draft:null});
+  else if(act === "nav-year") go({view:"yearhome", draft:null});
+  else if(act === "nav-section") go({view:"year", section:state.view.startsWith("census-") ? "census" : state.section === "marketing" ? "marketing" : "summaries", draft:null});
+  else if(act === "open-client") go({view:"client", clientId:id, yearId:null, draft:null});
+  else if(act === "open-year") go({view:"yearhome", clientId:t.dataset.client || state.clientId, yearId:id, draft:null});
+  else if(act === "open-rules"){
+    const sc = t.dataset.scope;
+    if(sc === "global") go({view:"rules", rulesScope:"global", draft:null});
+    else if(sc === "client") go({view:"rules", rulesScope:"client", clientId:t.dataset.client || state.clientId, draft:null});
+    else go({view:"rules", rulesScope:"year", clientId:t.dataset.client || state.clientId, yearId:id || state.yearId, draft:null});
+  }
+  else if(act === "nav-tool") go({view:"year", clientId:t.dataset.client, yearId:id, section:t.dataset.sec, draft:null});
+  else if(act === "nav-toggle"){ if(navOpen.has(id)) navOpen.delete(id); else navOpen.add(id); renderNav(); document.querySelector(`[data-act="nav-toggle"][data-id="${CSS.escape(id)}"]`)?.focus(); }
+  else if(act === "del-year") askDeleteYear(id, t);
+  else if(act === "nav-add-client") openNavForm("client");
+  else if(act === "nav-add-year") openNavForm("year", id);
+  else if(act === "nav-cancel"){ navAdd = null; document.activeElement?.blur(); renderNav(); }
+  else if(act === "nav-menu") setDrawer(!document.body.classList.contains("nav-open"));
+  else if(act === "nav-close") setDrawer(false);
+  else if(act === "section"){ state.section = id; confirmDel = null; viewYearBody(); }
+  else if(act === "plantab"){ state.planTab = id; confirmDel = null; viewYearBody(); }
+  else if(act === "upload"){ job = null; go({view:"upload"}); }
+  else if(act === "manual"){ job = null; openDraft({sourceFile:"", plans:[blankPlan("", "", layoutFor(state.yearId, currentCov()), currentCov())]}); }
+  else if(act === "add-blank"){ const d = state.draft, cov = d.plans.length ? covOf(d.plans[d.plans.length - 1]) : currentCov(); d.plans.push(blankPlan(d.sourceFile, "", draftLayout(d, cov), cov)); viewReview(); }
+  else if(act === "drop-draft"){ state.draft.plans.splice(+id, 1); rxStatus = {}; viewReview(); }
+  else if(act.startsWith("lay-")) layoutEdit(act, t);
+  else if(act === "add-col"){ const p = state.draft.plans[+id]; const col = newColumn(p); viewReview(); $(`p${id}-col-${col.id}`)?.focus(); }
+  else if(act === "del-col"){ const p = state.draft.plans[+t.dataset.p]; if(p.columns.length > 1){ dropColumn(p, id); viewReview(); } }
+  else if(act === "reextract") reextract(+id);
+  else if(act === "pick-pdf"){ if(!rxBusy){ pendingRx = +id; $("reFile").click(); } }
+  else if(act === "discard") go({view:"year", draft:null});
+  else if(act === "save-draft") saveDraft();
+  else if(act === "del-plan") deletePlan(id);
+  else if(act === "edit-plan"){
+    const p = data.plans.find(x => x.id === id);
+    if(p) openDraft({editId:id, sourceFile:p.sourceFile || "", plans:[Object.assign(cleanPlan(JSON.parse(JSON.stringify(p))), {legacyRows:p.legacyRows})]});
+  }
+  else if(act === "cite"){
+    const row = $(id), open = row.hidden;
+    row.hidden = !open; t.setAttribute("aria-expanded", String(open));
+    if(open) openCites.add(id); else openCites.delete(id);
+  }
+});
+document.addEventListener("keydown", e => {
+  if(e.key !== "Escape") return;
+  if(e.target.closest && e.target.closest(".navform")){ navAdd = null; e.target.blur(); renderNav(); }
+  else if(document.body.classList.contains("nav-open")) setDrawer(false);
+});
+// Catch the sidebar up once focus leaves a field it skipped rebuilding under.
+document.addEventListener("focusout", () => setTimeout(() => {
+  if(navDirty) renderNav();
+  if(yearDirty && !typingInYear()){ yearDirty = false; if(state.view === "year") viewYearBody(); else if(state.view === "tools") paintTool(); }
+}, 0));
+document.addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target.dataset.form;
+  if(f === "client") addClient(e.target); else if(f === "year") addYear(e.target);
+});
+document.addEventListener("input", e => {
+  const t = e.target, d = state.draft;
+  if(!d || t.dataset.p === undefined) return;
+  const p = d.plans[+t.dataset.p]; if(!p) return;
+  if(t.dataset.col !== undefined){ const col = p.columns.find(c => c.id === t.dataset.col); if(col) col.name = t.value; return; }
+  if(t.dataset.row !== undefined || t.dataset.section !== undefined){
+    // Layout names are shared: keep the same field in every plan card in step.
+    const attr = t.dataset.row !== undefined ? "row" : "section", key = t.dataset[attr];
+    const cov = draftCovOf(d, s => attr === "row" ? s.rows.some(r => r.key === key) : s.id === key); if(!cov) return;
+    const L = d.layouts[cov];
+    const item = attr === "row" ? L.sections.flatMap(s => s.rows).find(r => r.key === key) : L.sections.find(s => s.id === key);
+    if(!item) return;
+    item[attr === "row" ? "label" : "name"] = t.value; d.dirty.add(cov);
+    document.querySelectorAll(`[data-${attr}="${CSS.escape(key)}"]`).forEach(x => { if(x !== t) x.value = t.value; });
+    return;
+  }
+  if(t.dataset.f){ if(t.dataset.f !== "coverage") p[t.dataset.f] = t.value; return; }
+  const k = t.dataset.k, n = t.dataset.n, entry = p.benefits[k] && p.benefits[k][n];
+  if(!entry) return;
+  if(entry.orig === undefined) entry.orig = entry.value;
+  entry.value = t.value;
+  entry.edited = entry.value.trim() !== entry.orig.trim();
+  t.classList.toggle("changed", entry.edited);
+  const box = $("c" + t.dataset.p + "-" + k + "-" + n);
+  if(box) box.innerHTML = citeBlock(entry, colLabel(p.columns.find(c => c.id === n) || {}));
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if(t.id === "pdfFile"){ const f = t.files[0]; t.value = ""; handleFile(f); }
+  else if(t.id === "reFile"){
+    const f = t.files[0], i = pendingRx, d = state.draft; t.value = ""; pendingRx = null;
+    if(!f || !d) return;
+    if(f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)){ setRx(i, "That file is not a PDF. Choose the benefit summary as a PDF."); return; }
+    draftFile = f; d.sourceFile = f.name;
+    for(const p of d.plans){ delete p.pdfAssetId; p.sourceFile = f.name; }   // stored again on save
+    rxStatus = {}; viewReview();
+    if(i !== null && d.plans[i]) runReextract(i);
+  }
+  else if(t.dataset.f === "coverage" && state.draft){
+    const d = state.draft, p = d.plans[+t.dataset.p]; if(!p || !COV[t.value]) return;
+    changeCoverage(p, t.value, draftLayout(d, t.value)); viewReview(); $(t.id)?.focus();
+  }
+  else if(t.dataset.f === "planType" && state.draft){
+    const p = state.draft.plans[+t.dataset.p]; if(!p) return;
+    p.planType = t.value; applyTypeColumns(p); viewReview(); $(t.id)?.focus();
+  }
+});
+for(const ev of ["dragover","dragleave","drop"]) document.addEventListener(ev, e => {
+  const drop = e.target.closest && e.target.closest("#drop");
+  if(ev !== "dragleave" && state.view === "upload") e.preventDefault();
+  if(!drop){ return; }
+  drop.classList.toggle("over", ev === "dragover");
+  if(ev === "drop" && e.dataTransfer && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+});
+
+/* ---------- shared data ---------- */
+async function connect(){
+  const timer = setTimeout(() => { if(dbState === "loading"){ dbState = "slow"; for(const k in loaded) loaded[k] = true; refresh(); notice("The shared workspace is taking a while to load. What you see may be incomplete."); } }, 10000);
+  try{ db = await window.claude?.use?.("db"); }catch(e){ db = null; }
+  if(!db){
+    clearTimeout(timer); dbState = "off"; for(const k in loaded) loaded[k] = true; refresh();
+    notice("The shared workspace is not available in this view. Open the page signed in to claude.ai to load and save clients.", true);
+    return;
+  }
+  watchCensuses(); watchLayouts(); watchRules(); watchColl("mkgroups"); watchColl("mkcompare"); watchColl("contribs"); watchColl("market"); watchColl("contracts"); watchColl("ctrules"); watchColl("designs"); watchColl("brand"); watchColl("oedocs");
+  for(const name of ["clients","years","plans"]){
+    db.collection(name).onSnapshot(snap => {
+      data[name] = snap.docs.map(d => {
+        const v = d.data(); if(!v) return null;
+        if(name !== "plans") return Object.assign({}, v, {id:v.id || d.id});
+        return Object.assign(cleanPlan(v), {id:v.id || d.id, clientId:v.clientId, yearId:v.yearId, createdAt:v.createdAt, updatedAt:v.updatedAt});
+      }).filter(Boolean);
+      loaded[name] = true;
+      if(loaded.clients && loaded.years && loaded.plans){ clearTimeout(timer); if(dbState !== "ready"){ dbState = "ready"; if(!$("notice").classList.contains("bad")) notice(""); render(); return; } }
+      refresh();
+    }, err => {
+      loaded[name] = true; refresh();
+      notice("Could not load " + name + " from the shared workspace. " + (err && err.message || ""), true);
+    });
+  }
+}
+
+function watchLayouts(){
+  db.collection("layouts").onSnapshot(snap => {
+    data.layouts = snap.docs.map(d => { const v = d.data(); return v ? Object.assign({}, v, {id:d.id}) : null; }).filter(Boolean);
+    loaded.layouts = true; refresh();
+  }, () => { loaded.layouts = true; refresh(); });
+}
+function watchColl(name){
+  db.collection(name).onSnapshot(snap => {
+    data[name] = snap.docs.map(d => { const v = d.data(); return v ? Object.assign({}, v, {id:d.id}) : null; }).filter(Boolean);
+    loaded[name] = true; refresh();
+  }, () => { loaded[name] = true; refresh(); });
+}
+function watchRules(){
+  db.collection("rules").onSnapshot(snap => {
+    data.rules = snap.docs.map(d => { const v = d.data(); return v ? Object.assign({}, v, {id:d.id}) : null; }).filter(Boolean);
+    loaded.rules = true; refresh();
+  }, () => { loaded.rules = true; refresh(); });
+}
+function watchCensuses(){
+  db.collection("censuses").onSnapshot(snap => {
+    data.censuses = snap.docs.map(d => { const v = d.data(); return v ? Object.assign({}, v, {id:v.id || d.id}) : null; }).filter(Boolean);
+    loaded.censuses = true; refresh();
+  }, () => { loaded.censuses = true; refresh(); });
+}
+
+/* ---------- boot ---------- */
+function start(saved){
+  if(saved && typeof saved === "object" && saved.view) state = Object.assign(state, saved);
+  if(state.view === "upload") job = null;
+  if(state.view.startsWith("census-")){ state.view = "year"; state.section = "census"; }
+  if(state.clientId) navOpen.add(state.clientId);
+  if(state.yearId) navOpen.add(state.yearId);
+  const top = $("top"), setTop = () => document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px");
+  setTop(); if(window.ResizeObserver) new ResizeObserver(setTop).observe(top);
+  render();
+  connect();
+}
+window.claude?.hot?.snapshot?.(() => state);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+<script>
+(function(){
+  const root=document.documentElement, btns=[...document.querySelectorAll("[data-theme-set]")];
+  const system=matchMedia("(prefers-color-scheme: dark)");
+  function isDark(){
+    const app=root.getAttribute("data-app-theme");
+    if(app) return app==="dark";
+    const platform=root.getAttribute("data-theme");
+    return platform ? platform==="dark" : system.matches;
+  }
+  function paint(){
+    const dark=isDark();
+    btns.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.themeSet==="dark"?dark:!dark)));
+  }
+  function apply(mode){
+    if(mode) root.setAttribute("data-app-theme",mode); else root.removeAttribute("data-app-theme");
+    try{ if(mode) localStorage.setItem("benefits-theme",mode); else localStorage.removeItem("benefits-theme"); }catch(e){}
+    paint();
+  }
+  btns.forEach(b=>b.addEventListener("click",()=>apply(b.dataset.themeSet)));
+  system.addEventListener("change",paint);
+  let saved=null; try{saved=localStorage.getItem("benefits-theme")}catch(e){}
+  apply(saved==="dark"||saved==="light"?saved:null);
+})();
+</script>
+</body>
+</html>

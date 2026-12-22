@@ -1,0 +1,22 @@
+{
+  "name": "benefits-workspace",
+  "version": "0.0.1-alpha",
+  "private": true,
+  "description": "A workspace for employee benefits teams: benefit summaries, contributions, census, marketing, benchmarking, contract compare, and enrollment guides and presentations.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node dev/server.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/check.mjs && node --test",
+    "bundle": "node scripts/bundle.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AI-Bernanke/benefits-workspace.git"
+  }
+}

@@ -1,0 +1,50 @@
+/* Contribution analysis */
+.ct{display:flex;flex-direction:column;gap:18px}
+.ct-start p{max-width:62ch}
+.ct-set{display:flex;flex-wrap:wrap;gap:10px 22px}
+.ct-set label,.ct-phead label,.ct-new label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:var(--muted)}
+.ct-sel{color:var(--ink);font-size:14.5px;font-weight:500;max-width:340px;cursor:pointer}
+.ct-new{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px;padding:16px 18px;background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r)}
+.ct-new .field{color:var(--ink);font-size:14.5px}
+.ct-new div{display:flex;gap:8px;padding-bottom:3px}
+.ct table .num{text-align:right;font-variant-numeric:tabular-nums}
+.ct-cmp small{display:block;color:inherit;font-size:12.5px}
+.ct-gaps:empty,.ct-gaps>span:empty{display:none}
+.ct-gaps .notice{display:flex;flex-direction:column;gap:4px;margin:0}
+.ct .mk-better{color:var(--mk-better)}
+.ct .mk-worse{color:var(--mk-worse)}
+
+.ct-plan{background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r);padding:18px;display:flex;flex-direction:column;gap:14px}
+.ct-phead{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end}
+.ct-phead>div{flex:1 1 220px;min-width:0}
+.ct-phead .pname{font-family:var(--dfont);font-weight:700;font-size:20px;line-height:1.2}
+.ct-phead .psub{color:var(--muted);font-size:13.5px;margin-top:2px}
+.ct-line{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--ink)}
+.ct-f{display:inline-flex;align-items:center;gap:4px;color:var(--muted)}
+.ct-in{width:92px;text-align:right;font:inherit;font-variant-numeric:tabular-nums;color:var(--ink);border:var(--bw) solid var(--line);background:var(--surface);border-radius:10px;padding:6px 9px}
+.ct-in:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+.ct-in.bad{border-color:var(--bad)}
+.ct-t td{vertical-align:middle}
+.ct-t td small{display:block;margin-top:3px;color:var(--muted);font-size:12.5px}
+.ct-foot{margin:0;display:flex;flex-wrap:wrap;gap:10px 36px}
+.ct-foot dt{font-size:13px;color:var(--muted)}
+.ct-foot dd{margin:2px 0 0;font-weight:700;font-variant-numeric:tabular-nums}
+.ct-foot small{font-weight:500;color:var(--muted);font-size:13px}
+.ct-tests{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px 28px}
+.ct-tests p{margin:3px 0 0}
+.ct-ok{color:var(--mk-better);font-weight:700}
+.ct-over{color:var(--mk-worse);font-weight:700}
+.ct-t{min-width:0;width:100%}
+.ct-t thead th,.ct-t tbody td,.ct-t .rowlab{min-width:0;padding-left:12px;padding-right:12px}
+.ct-t thead th{vertical-align:bottom;font-size:13px;font-weight:600;color:var(--muted)}
+.ct-t .rowlab{width:auto;white-space:nowrap}
+.ct-t .ct-in{width:76px}
+#app .ct-plan.flash{animation:none;background:var(--surface);outline:3px solid var(--accent);outline-offset:2px;border-radius:var(--r)}
+/* With the chat open there is less room: tighten the tier table so the paycheck columns stay in view. */
+.ct{container-type:inline-size}
+@container (max-width:860px){
+  .ct-t{font-size:14px}
+  .ct-t thead th,.ct-t tbody td,.ct-t .rowlab{padding-left:8px;padding-right:8px}
+  .ct-t .rowlab{white-space:normal;min-width:88px}
+  .ct-t .ct-in{width:60px;padding:5px 7px}
+}

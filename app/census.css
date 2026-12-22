@@ -1,0 +1,68 @@
+/* Census tool. Uses the tokens from theme.css and the shared pieces in base.css. */
+.cx-card{background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r);padding:18px 20px}
+.cx-card h2{font-size:20px;font-weight:700}
+.cx-sum{margin:8px 0 0;max-width:75ch}
+.cx-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.drop.off{opacity:.55;pointer-events:none}
+
+/* Files added to the upload */
+.cx-files{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.cx-files li{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--surface);border:var(--bw) solid var(--line);border-radius:16px;padding:12px 16px}
+.cx-files div{min-width:0;display:flex;flex-direction:column;gap:2px}
+.cx-files b{overflow-wrap:anywhere}
+.cx-files span{font-size:13px;color:var(--muted)}
+
+/* Claude's questions */
+.cx-q{margin:0;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--surface);padding:16px 20px 18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.cx-q legend{float:left;width:100%;padding:0;font-weight:600;font-size:16px;max-width:75ch}
+.cx-opts{display:flex;gap:8px;flex-wrap:wrap;clear:both}
+.cx-opts .ptab{text-align:left;white-space:normal}
+.cx-opts .ptab[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.cx-q .field{max-width:520px}
+
+/* Review */
+.cx-name{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:var(--muted);max-width:460px}
+.cx-name .field{font-size:18px;font-weight:700;color:var(--ink)}
+.cx-stats{display:flex;flex-wrap:wrap;gap:10px}
+.cx-stat{background:var(--surface);border:var(--bw) solid var(--line);border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;gap:2px;min-width:120px}
+.cx-stat b{font-family:var(--dfont);font-size:24px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.cx-stat span{font-size:13px;color:var(--muted)}
+.cx-how summary{cursor:pointer;font-weight:600}
+.cx-how ul{margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px;max-width:85ch}
+.cx-fix{display:flex;flex-direction:column;gap:8px}
+.cx-fix label{font-size:14px;color:var(--muted)}
+.cx-fix>div{display:flex;gap:8px;flex-wrap:wrap}
+.cx-fix .field{flex:1 1 320px}
+.cx-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.cx-tools .field{flex:0 1 320px}
+#cxPager{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+#cxBody{display:flex;flex-direction:column;gap:14px}
+
+/* Enrollment counts */
+.cx-count{display:flex;flex-direction:column;gap:10px}
+.cx-count h2{font-size:20px;font-weight:700}
+.cx-count+.cx-count{margin-top:14px}
+.cx-ct th{font-size:13px;font-weight:500;color:var(--muted);background:var(--sunk)}
+.cx-ct .num,.cx-t .num{text-align:right;font-variant-numeric:tabular-nums}
+.cx-ct td{font-weight:500}
+.cx-ct tfoot td{background:var(--sunk);font-weight:700;border-bottom:0}
+.cx-off{margin:0;font-size:13px;color:var(--muted)}
+
+/* Subscriber and member tables: dense, every cell editable */
+.cx-t{font-size:14px}
+.cx-t th{font-size:12.5px;font-weight:500;color:var(--muted);background:var(--sunk);white-space:nowrap;padding:8px 8px}
+.cx-t td{padding:3px 4px;vertical-align:middle}
+.cx-t td.fam{padding-left:14px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cx-t td.num{padding-right:12px;color:var(--muted)}
+.cx-t tr.ee td{background:color-mix(in srgb,var(--accent) 6%,var(--surface))}
+.cx-t .cv{border:var(--bw) solid transparent;background:transparent;padding:5px 7px;border-radius:8px;font:inherit;color:var(--ink);max-width:100%}
+.cx-t select.cv{cursor:pointer;padding-right:2px}
+.cx-t .cv:hover{border-color:var(--line)}
+.cx-t .cv:focus{outline:0;border-color:var(--accent);background:var(--surface);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+
+/* Saved censuses on the plan year */
+.cx-list{display:flex;flex-direction:column;gap:12px}
+.cx-saved{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r);padding:18px 20px}
+.cx-saved h3{font-size:18px;font-weight:700;overflow-wrap:anywhere}
+.cx-saved p{margin:4px 0 0}
+.cx-saved .cx-src{font-size:13px;color:var(--muted)}

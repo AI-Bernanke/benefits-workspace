@@ -1,0 +1,52 @@
+/* Benchmarking */
+.bm{display:flex;flex-direction:column;gap:18px;container-type:inline-size}
+.bm-prof{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bm-form p{flex:1 0 100%;margin:0;color:var(--muted)}
+.bm-form .field{max-width:260px}
+.bm-set{align-items:flex-end}
+.bm-check{flex-direction:row!important;align-items:center;gap:8px!important;padding-bottom:9px;color:var(--ink)!important;font-size:14.5px!important;cursor:pointer}
+.bm-check input{width:18px;height:18px;accent-color:var(--accent)}
+.bm-age{margin:0}
+.bm-legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px;color:var(--muted)}
+.bm-legend span{display:inline-flex;align-items:center;gap:7px}
+
+/* The range: a light track for the 10th to 90th percentile, a darker one for the middle half, a tick at the median. */
+.bm-strip{position:relative;height:22px;margin:0 0 6px}
+.bm-strip i,.bm-legend .k{display:block;border-radius:4px}
+.bm-strip i{position:absolute;top:8px;height:6px}
+.bm-strip .wide,.bm-legend .wide{background:color-mix(in srgb,var(--ink) 14%,var(--surface))}
+.bm-strip .half,.bm-legend .half{background:color-mix(in srgb,var(--ink) 38%,var(--surface))}
+.bm-strip .mid{top:3px;height:16px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
+.bm-strip b,.bm-legend b.k,.bm-num{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.bm-strip b{position:absolute;top:2px;margin-left:-9px;box-shadow:0 0 0 2px var(--surface);cursor:default}
+.bm-strip b.prop,.bm-num.prop{background:var(--surface);color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent),0 0 0 2px var(--surface)}
+.bm-legend .half,.bm-legend .wide{width:20px;height:6px}
+.bm-legend .mid{width:2px;height:14px;background:var(--ink)}
+/* Average only: a thin line with no range on it. */
+.bm-strip .base,.bm-legend .base{height:2px;border-radius:1px;background:color-mix(in srgb,var(--ink) 38%,var(--surface))}
+.bm-strip .base{left:0;right:0;top:10px}
+.bm-legend .base{width:20px}
+.bm-num{display:inline-grid;margin-right:7px;vertical-align:1px}
+
+.bmt td{vertical-align:top}
+.bmt thead th{min-width:170px;vertical-align:top}
+.bmt thead th.bm-mh{min-width:250px;vertical-align:bottom}
+.bmt td small,.bm-lib small{display:block;color:var(--muted);font-size:12.5px;line-height:1.45}
+.bmt .bm-m{font-size:14px}
+.bm-v{font-weight:700;font-size:13.5px;margin-top:3px}
+.bm-v.good{color:var(--mk-better)}
+.bm-v.bad{color:var(--mk-worse)}
+.bm-v.mid{color:var(--muted)}
+.bm-take{background:var(--surface);border:var(--bw) solid var(--line);border-radius:var(--r);padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.bm-take h3,.bm-lib h3{margin:0;font-size:18px}
+.bm-take p{margin:0;max-width:75ch;line-height:1.55}
+.bm-lib ul{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column}
+.bm-lib li{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:var(--bw) solid var(--line)}
+.bm-lib li div{max-width:80ch}
+.bm-lib a{color:var(--accent);margin-right:12px}
+.bm-rev .ct-in{width:78px}
+.bm-rev thead th{min-width:0}
+.bm-rev td small{display:block;max-width:240px;color:var(--muted)}
+.bm .savebar{max-width:none}
+.bm-set .field,.bm-set .ct-in{height:40px;box-sizing:border-box}
+.bmt .bm-m .bm-strip:not(:first-child){margin-top:12px}
