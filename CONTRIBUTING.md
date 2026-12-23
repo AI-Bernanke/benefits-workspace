@@ -11,7 +11,9 @@ To report a security problem, use **Report a vulnerability** on the repo's Secur
 1. Fork the repo and make a branch.
 2. Read `CLAUDE.md`. It covers how the app is built and the rules that must hold.
 3. Run `npm start`, make your change, and try it in light and dark and at phone width.
-4. Run `npm test`.
+4. Run `npm test`. For the browser tests, run `npm ci` and `npx playwright install chromium` once, then `npm run test:e2e`.
 5. Open a pull request that says what changed and how you checked it.
 
-There are no dependencies to install and no build step. If a change needs a new library, put the file in `app/vendor` with its license. The app must not load anything from another site.
+GitHub runs both sets of tests on every pull request, and both must pass before it can be merged.
+
+The app has no dependencies to install and no build step. Playwright is only for the browser tests. If a change needs a new library, put the file in `app/vendor` with its license. The app must not load anything from another site.

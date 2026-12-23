@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import "./bundle.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const LOCAL = ["app", "dev", "test", "scripts", "claude-version", "Start on Windows.bat", "Start on Mac.command", "README.md", "CONTRIBUTING.md", "CLAUDE.md", "LICENSE", "package.json", ".env.example", ".gitignore", ".gitattributes"];
+const LOCAL = ["app", "dev", "test", "e2e", "scripts", "claude-version", "Start on Windows.bat", "Start on Mac.command", "README.md", "CONTRIBUTING.md", "CLAUDE.md", "LICENSE", "package.json", "package-lock.json", "playwright.config.mjs", ".env.example", ".gitignore", ".gitattributes"];
 const PRIVATE = /(^|\/)(\.env|CLAUDE\.local\.md|\.DS_Store)$|^dev\/data(\/|$)/;   // never packed, whatever else changes
 
 async function files(entry) {
