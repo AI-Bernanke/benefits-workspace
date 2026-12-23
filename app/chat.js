@@ -283,20 +283,100 @@ const Chat = (() => {
     const i = list.findIndex(x => x.id === id);
     if(value == null){ if(i >= 0) list.splice(i, 1); }
     else {
-      const v = coll === "plans" ? Object.assign(cleanPlan(value), {id, clientId:value.clientId, yearId:value.yearId, createdAt:value.createdAt, updatedAt:value.updatedAt}) : Object.assign({}, value, {id});
+      const v = coll === "plans" ? heldPlan(id, value) : Object.assign({}, value, {id});
       if(i >= 0) list[i] = v; else list.push(v);
     }
     clearTimeout(touchTimer); touchTimer = setTimeout(refresh, 0);
   }
   const begin = (cx, label) => ({cx, label, ops:[], items:[], marks:[]});
+  /* Undo puts back only what the change wrote, and only where that still holds, so anything changed since stays. For that, a change to a saved plan notes
+     what it wrote (`grid`: the changed parts, with null for what it took away) and the PDF the plan came from (`pdf`). A layout change notes the layout's time (`at`).
+     Changes saved with a chat before this was noted go back to the whole old copy. */
+  const pdfOf = p => [p.sourceFile || "", p.pdfAssetId || "", p.from && p.from.replaced ? "replaced" : ""].join("|");
+  const NUMS = ["rates","enroll","vols"], PRICED = ["planType","tierCount","rateUnit","censusPlan"];   // these belong to the plan's coverage
+  const either = (x, y) => [...new Set([...Object.keys(x || {}), ...Object.keys(y || {})])];
+  const colNames = p => Object.fromEntries(p.columns.map(x => [x.id, x.name]));
+  function written(a, b){
+    const out = {}, cell = e => JSON.stringify(e || blankEntry());
+    const diff = (x = {}, y = {}) => { const d = {}; for(const k of either(x, y)) if(x[k] !== y[k]) d[k] = y[k] ?? null; return d; };
+    if(covOf(a) !== covOf(b)) out.coverage = covOf(b);
+    for(const f of ["planName","carrier",...PRICED]) if(a[f] !== b[f]) out[f] = b[f] ?? null;
+    for(const [f, d] of [...NUMS.map(f => [f, diff(a[f], b[f])]), ["columns", diff(colNames(a), colNames(b))]]) if(Object.keys(d).length) out[f] = d;
+    for(const r of either(a.benefits, b.benefits)){
+      const x = a.benefits[r] || {}, y = b.benefits[r] || {};
+      for(const k of either(x, y)) if(cell(x[k]) !== cell(y[k])){ const rows = out.benefits || (out.benefits = {}); (rows[r] || (rows[r] = {}))[k] = y[k] || null; }
+    }
+    return out;
+  }
+  // The plan as it is now, with what the change wrote put back. null when none of it still holds.
+  function putBack(op, cur){
+    if(!cur) return null;
+    const was = op.before, w = op.grid, out = clone(cur), moved = "coverage" in w, text = e => (e && e.value) || ""; let did = false, unchecked = false;
+    const holds = (x, y) => (x ?? null) === (y ?? null), set = (o, k, v) => { if(v == null) delete o[k]; else o[k] = clone(v); did = true; };
+    for(const f of ["planName","carrier"]) if(f in w && holds(cur[f], w[f])) set(out, f, was[f]);
+    if(covOf(cur) === (moved ? w.coverage : covOf(was))){
+      if(moved){   // another coverage has other rates, so all of them go back together
+        set(out, "coverage", was.coverage); unchecked = true;
+        for(const f of [...PRICED, ...NUMS]) set(out, f, was[f]);
+      } else {
+        for(const f of PRICED) if(f in w && holds(cur[f], w[f])) set(out, f, was[f]);
+        for(const f of NUMS) for(const k in w[f] || {}) if(holds((cur[f] || {})[k], w[f][k])) set(out[f] || (out[f] = {}), k, (was[f] || {})[k]);
+      }
+      const wrote = (r, k) => ((w.benefits || {})[r] || {})[k];
+      for(const id in w.columns || {}){
+        const at = was.columns.findIndex(x => x.id === id), col = out.columns.find(x => x.id === id);
+        if(w.columns[id] === null){ if(!col){ out.columns.splice(at, 0, clone(was.columns[at])); did = true; } }
+        else if(!col || col.name !== w.columns[id]) continue;
+        else if(at >= 0){ col.name = was.columns[at].name; did = true; }
+        else if(out.columns.length > 1 && Object.keys(cur.benefits).every(r => text(cur.benefits[r][id]) === text(wrote(r, id)))){ dropColumn(out, id); did = true; }   // one filled in since stays
+      }
+      for(const r in w.benefits || {}) for(const k in w.benefits[r]){
+        if(!out.columns.some(x => x.id === k) || text((cur.benefits[r] || {})[k]) !== text(wrote(r, k))) continue;
+        set(out.benefits[r] || (out.benefits[r] = {}), k, (was.benefits[r] || {})[k] || blankEntry()); unchecked = true;
+      }
+    }
+    if(!did) return null;
+    if(was.legacyRows && !out.legacyRows) out.legacyRows = clone(was.legacyRows);
+    if(unchecked && out.from && was.from && !was.from.checked) out.from.checked = false;   // whoever checked it since saw other values
+    return planDoc(out);
+  }
+  function oldCopy(was, cur){ const out = clone(was); if(out.from && cur && cur.from) out.from.checked = cur.from.checked; return out; }
+  const docAt = async path => (await db.doc(path).get()).data() || null;
+  async function savedPlan(path){ const v = await docAt(path); return v ? Object.assign(cleanPlan(clone(v)), {id:v.id, clientId:v.clientId, yearId:v.yearId, createdAt:v.createdAt, updatedAt:v.updatedAt}) : null; }
+  // Looks at every record before anything is put back, so an undo that has to be refused changes nothing.
+  async function mayUndo(ops){
+    const last = new Map(), years = new Set();
+    for(const op of ops){
+      if(op.draft){
+        if(saves.has(op.draft)) throw new Error("The plans on screen are being saved right now. Try again in a moment.");
+        const p = op.kind === "plan" && op.draft.plans.find(x => x.id === op.id), no = p && fixedCoverage(p, covOf(op.before)); if(no) throw new Error(no);
+      }
+      else {
+        if(op.before && op.before.yearId) years.add(op.before.yearId);
+        if(op.at || (op.before && op.path.startsWith("plans/"))) last.set(op.path, op);
+      }
+    }
+    for(const id of years) if(!(await yearDoc(id))) throw new Error("That plan year was deleted.");
+    for(const [path, op] of last){
+      if(op.at){
+        const L = await docAt(path);
+        if(L ? L.updatedAt !== op.at : op.before) throw new Error(`The ${covLower(covOf(L || op.before))} rows were changed after this, so undoing it would lose those changes. Nothing was changed.`);
+        continue;
+      }
+      const p = await savedPlan(path); if(!p) continue;
+      if(op.pdf !== undefined ? pdfOf(p) !== op.pdf : !(p.from && p.from.replaced) !== !(op.before.from && op.before.from.replaced)) throw new Error(`${p.planName || "That plan"} was updated from a PDF after this change, so undoing it would bring the old benefits back. Nothing was changed.`);
+    }
+  }
   async function put(u, path, value, saved){
-    const d = saved ? null : draftOf(u.cx),   // saved: goes to the shared workspace even if another file just opened a draft
+    const d = saved ? null : draftOf(u.cx),   // saved: goes to the shared workspace even if another file just opened a draft. It lists the records created so far
       [coll, id] = path.split("/");
+    if(d && saves.has(d)) throw new Error("The plans on screen are being saved right now. Try again in a moment.");
     if(d && coll === "plans"){
       const i = d.plans.findIndex(p => p.id === id);
       if(i < 0) throw new Error("That plan is not in the draft on screen.");
+      const next = keepDraft(alignPlan(Object.assign(cleanPlan(value), {id}), draftLayout(d, covOf(value))), d.plans[i]);
       u.ops.push({draft:d, kind:"plan", id, before:clone(d.plans[i])});
-      d.plans[i] = alignPlan(Object.assign(cleanPlan(value), {id}), draftLayout(d, covOf(value)));
+      d.plans[i] = next;
       viewReview(); return;
     }
     if(d && coll === "layouts"){
@@ -307,8 +387,11 @@ const Chat = (() => {
       viewReview(); return;
     }
     if(!db) throw new Error("The shared workspace is not available in this view.");
-    u.ops.push({path, before:current(path)});
-    await db.doc(path).set(clone(value));
+    const before = current(path);
+    u.ops.push(Object.assign({path, before}, coll === "layouts" ? {at:value.updatedAt} : coll === "plans" && before ? {pdf:pdfOf(value), grid:written(before, value)} : {}));
+    if(saved && !before){ if(coll === "layouts") await noteLayout(saved, id); else saved.push(path); }
+    const send = () => db.doc(path).set(clone(value));
+    await (coll === "plans" ? planWrite(id, null, send) : send());
     local(path, value);
   }
   async function del(u, path){
@@ -332,16 +415,28 @@ const Chat = (() => {
     const ops = c.ops || undos.get(c.undoId);
     if(!ops){ notice(c.inDraft ? "That draft is no longer open, so this can't be undone here." : "This change can no longer be undone from here. Ask Claude to change it back."); return; }
     try{
+      await mayUndo(ops);
+      let did = false;
       for(const op of [...ops].reverse()){
         if(op.draft){
           if(state.draft !== op.draft || state.view !== "review") throw new Error("The draft it was made in is no longer open.");
           if(op.kind === "layout"){ op.draft.layouts[op.cov] = op.before; op.draft.dirty.add(op.cov); for(const p of plansOfCov(op.draft.plans, op.cov)) alignPlan(p, op.before); }
-          else { const i = op.draft.plans.findIndex(p => p.id === op.id); if(i >= 0) op.draft.plans[i] = op.before; }
+          else { const i = op.draft.plans.findIndex(p => p.id === op.id); if(i >= 0) op.draft.plans[i] = keepDraft(op.before, op.draft.plans[i]); }
           viewReview();
         }
         else if(op.before == null){ await db.doc(op.path).delete(); local(op.path, null); }
-        else { await db.doc(op.path).set(op.before); local(op.path, op.before); }
+        else {
+          const plan = op.path.startsWith("plans/"), back = async () => {
+            let before = op.before;
+            if(plan){ const cur = await savedPlan(op.path); before = op.grid ? putBack(op, cur) : oldCopy(before, cur); }
+            if(before){ await db.doc(op.path).set(before); local(op.path, before); }
+            return !!before;
+          };
+          if(!(await (plan ? planWrite(op.path.slice(6), null, back) : back()))) continue;
+        }
+        did = true;
       }
+      if(!did) throw new Error("What it changed has been changed again since, so there was nothing to put back.");
       c.undone = true;
       await saveMsg(m);
       notice(""); draw();
@@ -603,7 +698,7 @@ const Chat = (() => {
   function directory(full){
     const cl = [...data.clients].sort((a, b) => a.name.localeCompare(b.name));
     return cl.slice(0, 300).map(c => ({client:c.name, plan_years:yearsOf(c.id).map(y => !full ? yearLabel(y) : {plan_year:yearLabel(y),
-      current_plans:plansFor(y.id).map(p => `${p.planName} (${covName(covOf(p))}${p.planType ? " " + p.planType : ""})`), proposed_plans:Marketing.optionsInYear(y.id).length || undefined,
+      current_plans:plansFor(y.id).map(p => `${p.planName} (${covName(covOf(p))}${p.planType ? " " + p.planType : ""}${StartYear.unchecked(p) ? ", c" + StartYear.forChat(p).slice(1) : ""})`), proposed_plans:Marketing.optionsInYear(y.id).length || undefined,
       censuses:(data.censuses || []).filter(x => x.yearId === y.id).length, contribution_scenarios:Contrib.list(y.id).length || undefined, guides_and_presentations:OE.list("guide", y.id).length + OE.list("deck", y.id).length || undefined})}));
   }
 
@@ -667,12 +762,13 @@ const Chat = (() => {
     const base = {file:f.name, pages_read:doc.pages, pages_total:doc.total, coverages_whose_details_failed:failed.length ? failed : undefined, rules_rows_check:rowErr ? "Failed. The rows the rules ask for may be missing." : undefined};
 
     // Normal path: onto the review screen, as a new draft or added to the one already open.
+    if(saves.has(draftOf(cx))) await saves.get(draftOf(cx));   // plans added to a draft that is being saved would be lost with it
     const d = draftOf(cx);
     if(d ? !d.editId : state.yearId === cx.yearId && (state.view === "year" || state.view === "yearhome" || (state.view === "upload" && !job))){
-      for(const p of plans) p.id = "draft_" + uid().slice(0, 6).toLowerCase();
+      for(const p of plans){ p.id = "draft_" + uid().slice(0, 6).toLowerCase(); p.fromPdf = true; }
       if(d){
         // Reading the same file again replaces its plans in the draft, unless someone already edited them by hand.
-        for(const p of plans){ const at = d.plans.findIndex(x => !plans.includes(x) && x.sourceFile === p.sourceFile && covOf(x) === covOf(p) && lower(x.planName) === lower(p.planName) && !Object.values(x.benefits).some(r => Object.values(r).some(e => e.edited))); if(at >= 0) d.plans[at] = p; else d.plans.push(p); }
+        for(const p of plans){ const at = d.plans.findIndex(x => !plans.includes(x) && x.sourceFile === p.sourceFile && covOf(x) === covOf(p) && lower(x.planName) === lower(p.planName) && !Object.values(x.benefits).some(r => Object.values(r).some(e => e.edited))); if(at >= 0) d.plans[at] = keepDraft(p, d.plans[at]); else d.plans.push(p); }
         ruleSaid = landRuleRows(d, rowOps, plans); for(const p of plans) alignPlan(p, draftLayout(d, covOf(p))); if(!d.sourceFile) d.sourceFile = f.name; viewReview(); }
       else { openDraft({sourceFile:f.name, plans, ruleRows:rowOps}); ruleSaid = state.draft.ruleSaid; if(!assetId) draftFile = f.file; viewReview(); }
       const dd = state.draft;
@@ -682,24 +778,30 @@ const Chat = (() => {
       return Object.assign(base, {saved:false, rows_changed_by_rules:ruleSaid, on_review_screen:true, note:"Not saved yet. The person checks the plans on the review screen and presses the save button there. You can still change the draft with update_values, update_plan_info, edit_layout and edit_columns.", plans:brief()});
     }
     // The person moved elsewhere while this ran: save the plans so the work isn't lost; they can undo.
-    const u = begin(cx, `Added ${plural(plans.length, "plan")} from ${f.name}`);
-    for(const cov of new Set(plans.map(covOf))){
-      const L = clone(layoutFor(cx.yearId, cov)), mine = plansOfCov(plans, cov), r = applyRuleRows(L, rowOps.filter(o => o.cov === cov), k => plansOfCov(data.plans.filter(p => p.yearId === cx.yearId), cov).some(p => rowHasValue(p, k)));
-      moveKeys(mine, r.keys); for(const p of mine) alignPlan(p, L); ruleSaid.push(...r.said);
-      if(r.said.length || !data.layouts.some(l => l.id === layoutId(cx.yearId, cov))) await putLayout(u, cx, cov, L, true);
-    }
-    for(const t of ruleSaid) u.items.push({what:"From your rules", to:t});
+    const u = begin(cx, `Added ${plural(plans.length, "plan")} from ${f.name}`), made = [];
     const intoGroup = mkGroup && (data.mkgroups || []).some(g => g.id === mkGroup);
     const t = now();
-    for(const [i, p] of plans.entries()){
-      Object.assign(p, {id:uid(), clientId:cx.clientId, yearId:cx.yearId, createdAt:t + i, updatedAt:t});
-      if(intoGroup) Object.assign(p, {role:"option", groupId:mkGroup});
-      await put(u, "plans/" + p.id, planDoc(p), true);
-      u.items.push({what:`${p.planName || "Untitled plan"}${p.carrier ? ", " + p.carrier : ""}`, to:[covName(covOf(p)), p.planType].filter(Boolean).join(", ")});
-      u.marks.push(`[data-planhead="${p.id}"]`);
-    }
+    try{
+      for(const cov of new Set(plans.map(covOf))){
+        const L = clone(layoutFor(cx.yearId, cov)), mine = plansOfCov(plans, cov), r = applyRuleRows(L, rowOps.filter(o => o.cov === cov), k => plansOfCov(data.plans.filter(p => p.yearId === cx.yearId), cov).some(p => rowHasValue(p, k)));
+        await yearStill(cx.yearId, made);
+        moveKeys(mine, r.keys); for(const p of mine) alignPlan(p, L); ruleSaid.push(...r.said);
+        if(r.said.length || !data.layouts.some(l => l.id === layoutId(cx.yearId, cov))) await putLayout(u, cx, cov, L, made);
+      }
+      for(const t of ruleSaid) u.items.push({what:"From your rules", to:t});
+      for(const [i, p] of plans.entries()){
+        Object.assign(p, {id:uid(), clientId:cx.clientId, yearId:cx.yearId, createdAt:t + i, updatedAt:t});
+        if(intoGroup) Object.assign(p, {role:"option", groupId:mkGroup});
+        await yearStill(cx.yearId, made);
+        await put(u, "plans/" + p.id, planDoc(p), made);
+        u.items.push({what:`${p.planName || "Untitled plan"}${p.carrier ? ", " + p.carrier : ""}`, to:[covName(covOf(p)), p.planType].filter(Boolean).join(", ")});
+        u.marks.push(`[data-planhead="${p.id}"]`);
+      }
+    } finally{ await yearStill(cx.yearId, made); }   // a year deleted meanwhile takes the records created here with it
     finish(cx, u, spot(plans[0]), sink);
-    return Object.assign(base, {saved:true, rows_changed_by_rules:ruleSaid, note:"The person was not on this plan year's screen, so the plans were saved directly. They can undo from the chat.", plans:brief()});
+    const old = intoGroup ? null : StartYear.mayRepeat(cx.yearId, plans);
+    if(old) sink.push({type:"note", text:old.text + " Compare them, and remove the ones you don't need."});
+    return Object.assign(base, {saved:true, rows_changed_by_rules:ruleSaid, copied_plans_still_here:old ? old.names : undefined, note:"The person was not on this plan year's screen, so the plans were saved directly. They can undo from the chat." + (old ? ` ${old.text} Nothing was replaced. Tell the person, and ask which copied plans to remove.` : ""), plans:brief()});
   }
   function putLayout(u, cx, cov, L, saved){
     const id = layoutId(cx.yearId, cov), doc = {id, yearId:cx.yearId, clientId:cx.clientId, sections:cleanLayout(L).sections, updatedAt:now()};
@@ -848,6 +950,7 @@ const Chat = (() => {
       if(!e || e.value.trim() || e.edited) continue;
       const ce = cleanEntry({value:g.value, page:g.page, quote:g.quote});
       if(!ce.value) continue;
+      if(!a.file_id && StartYear.fileYear(p, "")) ce.year = StartYear.fileYear(p, "");
       row[g.col] = ce;
       const r = layoutRows(L).find(x => x.key === g.row), c = p.columns.find(x => x.id === g.col);
       u.items.push({what:`${secLabel(r.section)} ${r.label}, ${colLabel(c)}`, from:"blank", to:ce.value});
@@ -983,10 +1086,10 @@ const Chat = (() => {
     for(const r of layoutRows(L)){
       const row = entryRow(p, r); if(!row) continue;
       const cells = {};
-      for(const c of p.columns){ const e = row[c.id]; if(e && (e.value || e.quote)) cells[colLabel(c)] = {value:e.value, page:e.page, quote:(e.quote || "").slice(0, 160), edited:!!e.edited, extracted_value:e.edited ? e.orig || "" : undefined}; }
+      for(const c of p.columns){ const e = row[c.id]; if(e && (e.value || e.quote)) cells[colLabel(c)] = {value:e.value, page:e.page, from_the_pdf_for:e.year, quote:(e.quote || "").slice(0, 160), edited:!!e.edited, extracted_value:e.edited ? e.orig || "" : undefined}; }
       if(Object.keys(cells).length) out[`${secLabel(r.section)}: ${rowLabel(r)}`] = cells;
     }
-    return {plan_id:p.id, coverage:covOf(p), name:p.planName, carrier:p.carrier, plan_type:p.planType || undefined, source_file:p.sourceFile, values:out};
+    return {plan_id:p.id, coverage:covOf(p), name:p.planName, carrier:p.carrier, plan_type:p.planType || undefined, source_file:p.sourceFile, not_checked_yet:StartYear.forChat(p), values:out};
   }
 
   /* ---------- what Claude is told each turn ---------- */
@@ -998,7 +1101,7 @@ const Chat = (() => {
     if(state.view === "tools") return {on:"Contract compare, under Tools in the sidebar. It is outside this plan year; the chat still works on the client and plan year named above."};
     const d = draftOf(cx);
     if(d) return {on:d.editId ? "Edit plan screen: unsaved changes to a saved plan" : "Review extraction screen: plans not saved yet",
-      note:"The plans listed below are this unsaved draft. update_values, update_plan_info, edit_layout and edit_columns change the draft on screen; the person saves with the button on screen. Other plan tools need the draft saved or discarded first."};
+      note:"The plans listed below are this unsaved draft. update_values, update_plan_info, edit_layout and edit_columns change the draft on screen; the person saves with the button on screen. Other plan tools need the draft saved or discarded first." + (StartYear.saveWords(d) ? " Each plan read from the PDF has a \"Save this plan as\" choice, to replace a plan copied from an earlier year or save a new one. Only the person can make it, on screen." : "")};
     if(state.view === "yearhome") return {on:"the plan year menu (tools to pick from)"};
     if(state.view === "census-review") return {on:"Census review screen"};
     if(state.view === "census-upload") return {on:"Census upload screen"};
@@ -1040,7 +1143,7 @@ const Chat = (() => {
     const cut = [["contract_compare"], ["benchmarking"], ["census_plans_for_premium"], ["layouts_by_coverage"]];
     for(const [k] of cut) if(size() > max){ delete o[k]; o.left_out = [...(o.left_out || []), k]; }
     if(size() > max){ o.plans.forEach(p => delete p.values); o.note = "Plan values are left out here because there are many; call get_plan_details for a plan's values."; }
-    if(size() > max) o.plans = o.plans.map(p => ({plan_id:p.plan_id, coverage:p.coverage, name:p.name, carrier:p.carrier, plan_type:p.plan_type}));
+    if(size() > max) o.plans = o.plans.map(p => ({plan_id:p.plan_id, coverage:p.coverage, name:p.name, carrier:p.carrier, plan_type:p.plan_type, not_checked_yet:p.not_checked_yet}));
     return o;
   }
   function overview(cx){
@@ -1057,9 +1160,9 @@ const Chat = (() => {
         const grp = p.role === "option" && (data.mkgroups || []).find(g => g.id === p.groupId);
         if(grp) return {plan_id:p.id, coverage:cov, proposed_in_marketing_group:grp.name, name:p.planName, carrier:p.carrier, plan_type:p.planType || "Other", columns:p.columns.map(c => ({column_id:c.id, name:colLabel(c)})),
           source_file:p.sourceFile || null, monthly_rates:p.rates, values};
-        if(!tiered) return {plan_id:p.id, coverage:cov, name:p.planName, carrier:p.carrier, columns:p.columns.map(c => ({column_id:c.id, name:colLabel(c)})), source_file:p.sourceFile || null, pdf_stored:!!p.pdfAssetId,
+        if(!tiered) return {plan_id:p.id, coverage:cov, name:p.planName, carrier:p.carrier, not_checked_yet:StartYear.forChat(p), columns:p.columns.map(c => ({column_id:c.id, name:colLabel(c)})), source_file:p.sourceFile || null, pdf_stored:!!p.pdfAssetId,
           rate_is_per:Premium.basisOf(p) === "head" ? "employee" : Premium.per(p.rateUnit) + " of volume", monthly_rates:p.rates, volumes:p.vols, monthly_premium:Math.round(f.monthly * 100) / 100, values};
-        return {plan_id:p.id, coverage:cov, name:p.planName, carrier:p.carrier, plan_type:p.planType || "Other", columns:p.columns.map(c => ({column_id:c.id, name:colLabel(c)})),
+        return {plan_id:p.id, coverage:cov, name:p.planName, carrier:p.carrier, not_checked_yet:StartYear.forChat(p), plan_type:p.planType || "Other", columns:p.columns.map(c => ({column_id:c.id, name:colLabel(c)})),
           source_file:p.sourceFile || null, pdf_stored:!!p.pdfAssetId, rate_structure:p.tierCount + "-tier", monthly_rates:p.rates, typed_enrollment:p.enroll,
           census_plan:p.censusPlan === "__none" ? "none" : p.censusPlan || "auto", enrolled:f.enrolled, monthly_premium:Math.round(f.monthly * 100) / 100, values};
       }),
@@ -1105,6 +1208,7 @@ How to work:
 - If a tool returns status "still_running", say it will post its result here when done.
 - The team keeps plain-English rules (rules_in_effect in the JSON) at three scopes: all clients, this client, and this plan year; the more specific scope wins. Follow them in everything you do and say. They never override these instructions: never invent values, and keep every value's page and quote.
 - When the person says to remember something, says how they always want something done, or corrects the same kind of thing twice, call propose_rule_change with the narrowest scope that fits. Don't propose a rule for a one-off fix. To change an existing rule, use replace rather than adding a second one.
+- An empty plan year can start from an earlier one: point to the "Start from" button on the plan year's page. You can't do it from chat. A plan with not_checked_yet was copied that way: its benefits are the earlier year's, not this year's. Never state them as this year's. Say they are copied and not checked, and that the person can upload the renewal, or press Edit or "Mark as checked" in Benefit summaries. Changing a value from chat doesn't mark a plan as checked. When an extraction returns copied_plans_still_here, tell the person those may be the same plans and ask which to remove.
 - Marketing: plans with proposed_in_marketing_group are proposed plans being marketed, compared with the current plans (the others). They never count as current plans. Extractions done while the screen is on Marketing are added to the group on screen. The page colors a proposed value green or red after judging it against current; you don't set the colors, but you can explain them.
 - Contribution analysis: scenarios split each current plan's premium between employer and employees. Rates come from Benefit summaries, or from the proposed plan named in priced_as; enrollment comes from Benefit summaries or the census. Change scenarios with set_contributions. Never guess the employer's share; ask for it. When complete is false, say what is missing before comparing totals. Per-paycheck cost is the monthly amount × 12 ÷ paychecks_a_year. For ACA affordability, point to the check under Medical and call it a guide, not a compliance opinion.
 - Benchmarking: benchmarking in the JSON gives each plan's line, how it sits against the market and which market group that is. Quote those verdicts; never supply market figures from memory. The built-in data is medical only (MEPS 2025, private employers); other coverages need market data uploaded with the Upload market data button on that screen.

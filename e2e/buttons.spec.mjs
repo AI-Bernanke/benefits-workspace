@@ -22,11 +22,11 @@ const kinds = (page, area) => page.locator(`${area} ${LIVE}`).evaluateAll(all =>
 }))]);
 
 async function pressAll(open, screen, area) {
-  const first = await open(SEED); await show(first.page, screen); await settled(first.page);
+  const first = await open({ ...SEED, ...screen.seed }); await show(first.page, screen); await settled(first.page);
   const list = await kinds(first.page, area), dead = []; await first.close();
   expect(list.length > 0, `Whether "${screen.name}" has buttons to press in ${area}`).toBe(!screen.quiet);
   for (const button of list) await test.step(`press ${button}`, async () => {
-    const { page, problems, close } = await open(SEED), had = problems.length; await show(page, screen); await settled(page);
+    const { page, problems, close } = await open({ ...SEED, ...screen.seed }), had = problems.length; await show(page, screen); await settled(page);
     const target = page.locator(`${area} ${LIVE}${button}`).first(), box = target.locator("xpath=self::button[@type='submit']/ancestor::form[1]").locator("input[type=text],input:not([type]),textarea").first();
     if (await box.count() && !(await box.inputValue())) await box.fill("Sample");   // a form's button rightly does nothing while the form is empty
     // Scroll to the button and put the focus on it first, so none of those can pass for a result of the press.
@@ -49,5 +49,5 @@ async function pressAll(open, screen, area) {
 
 test.describe.configure({ timeout: 150000 });   // each test opens the app once per button, which takes a while on a slow computer
 const HOME = SCREENS.find(s => s.name === "plan year");
-for (const screen of SCREENS) test(`every button works on ${screen.name}`, async ({ open }) => { await pressAll(open, screen, "#app"); });
+for (const screen of SCREENS) test(`every button works on ${screen.name}`, async ({ open }) => { await pressAll(open, screen, screen.area || "#app"); });
 for (const [name, area] of [["sidebar", "#nav"], ["header", "#top"], ["chat panel", "#chatPanel"]]) test(`every button works in the ${name}`, async ({ open }) => { await pressAll(open, HOME, area); });

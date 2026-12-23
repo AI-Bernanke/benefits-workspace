@@ -30,6 +30,17 @@ export const SEED = {
     ],
   },
 };
+// The year after, still empty, and the same year once it was started from 2027. Screens that need one add it to SEED.
+export const EMPTY_YEAR = { "years/y2": { id: "y2", clientId: "c1", year: "2028", createdAt: 20 } };
+const copied = (id, src) => ({
+  ...structuredClone(src), id, yearId: "y2", createdAt: src.createdAt + 20, rates: {}, enroll: {},
+  benefits: Object.fromEntries(Object.entries(src.benefits).map(([k, row]) => [k, Object.fromEntries(Object.entries(row).map(([c, e]) => [c, { ...e, year: "2027" }]))])),
+  from: { yearId: "y1", year: "2027", planId: src.id, coverage: "medical", rates: src.rates, tierCount: 4, checked: false, fileYear: "2027" },
+});
+export const COPIED_YEAR = { ...EMPTY_YEAR, "plans/n1": copied("n1", SEED["plans/p1"]), "plans/n2": copied("n2", SEED["plans/p2"]), "contribs/n3": { ...SEED["contribs/s1"], id: "n3", yearId: "y2", slots: { n1: SEED["contribs/s1"].slots.p1 } } };
+// The same copy when it stopped after the first plan.
+export const STOPPED_YEAR = { ...COPIED_YEAR, "years/y2": { ...EMPTY_YEAR["years/y2"], copy: { id: "k1", from: "y1", year: "2027", plans: [{ from: "p1", id: "n1" }, { from: "p2", id: "n2" }], scenario: { from: "s1", id: "n3" }, rows: true, done: false, at: 20 } } };
+delete STOPPED_YEAR["plans/n2"]; delete STOPPED_YEAR["contribs/n3"];
 
 // Opens fresh copies of the app: `const { page, saved } = await open(SEED)`. `saved()` reads what is on disk through the server.
 export const test = base.extend({

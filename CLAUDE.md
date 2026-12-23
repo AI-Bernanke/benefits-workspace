@@ -10,7 +10,7 @@ This is 0.01 Alpha, a public MIT-licensed project. Never commit client or employ
 
 - `npm start`: local copy at http://localhost:5173, data in `dev/data` (git-ignored)
 - `npm test`: every script parses, `index.html` loads every file, and the local server behaves
-- `npm run test:e2e`: opens the screens in light, dark and phone width, presses their buttons, and runs whole jobs in a real browser. It does not reach what appears only after Claude answers or a file is uploaded. Once per computer: `npm ci && npx playwright install chromium`
+- `npm run test:e2e`: opens the screens in light, dark and phone width, presses their buttons, and runs whole jobs in a real browser. Some jobs upload made-up files, and a stand-in plays Claude's answers, so passing says nothing about how good real answers are. Once per computer: `npm ci && npx playwright install chromium`
 - `npm run bundle`: one-file build in `dist/` for the Claude version
 - `npm run package`: both downloads, as zip files in `dist/`
 
@@ -30,6 +30,7 @@ This is 0.01 Alpha, a public MIT-licensed project. Never commit client or employ
 | `redline.js`, `contracts.js` | Contract engine; Contract compare screens and rules |
 | `design.js`, `studio.js` | Page layout and PowerPoint engine; organization brand (`Brand`) and Designer Studio (`Studio`) |
 | `oe.js` | Enrollment guides and presentations (`OE`) |
+| `startyear.js` | Starting an empty plan year from an earlier one; copied plans still to check; replacing one from a PDF |
 | `rules.js` | Plain-English rules files the team writes for Claude |
 | `chat.js` | Chat panel, saved chats, and the tools Claude can call |
 | `vendor/` | Libraries and fonts, unedited, with their licenses |
@@ -56,8 +57,8 @@ The app must not load anything from another site. Libraries and fonts go in `app
 | Path | Holds |
 |---|---|
 | `clients/<id>` | Name, `profile` (state, employees, industry), `brand` |
-| `years/<id>` | `clientId`, `year` (free text), `contrib`, `bench`, `oe` settings |
-| `plans/<id>` | A plan: coverage, columns, `benefits[row][column] = {value, page, quote}`, rates, enrollment. `role:"option"` means a proposed plan in Marketing |
+| `years/<id>` | `clientId`, `year` (free text), `contrib`, `bench`, `oe` settings, `coverages` (tabs added). `copy`: what was copied from an earlier year, and whether it finished |
+| `plans/<id>` | A plan: coverage, columns, `benefits[row][column] = {value, page, quote, year}` (`year` only when the page and quote are from an earlier year's PDF), rates, enrollment. `role:"option"` means a proposed plan in Marketing. `from` means it was copied from an earlier year: last year's rates (shown, never added up) and whether it has been checked |
 | `layouts/<yearId>` or `<yearId>_<coverage>` | Sections and rows for one coverage in one year |
 | `censuses/<id>`, `censusrows/<id>` | Census summary and its rows in pieces |
 | `mkgroups`, `mkcompare` | Marketing groups and better/worse verdicts |
@@ -70,6 +71,8 @@ The app must not load anything from another site. Libraries and fonts go in `app
 | `data/users/<id>` and `.../lists/chats` | One person's chat messages and list of chats; private to them |
 
 Real data already exists in these shapes. Keep reading old records when a shape changes. When adding something under a plan year, delete it in `deleteYear` too.
+
+Change a saved plan only through `saveGrid` (rates, counts and the choices around them) or `planWrite` (anything else), both in `index.html`. They keep the writes to one plan in order. Without them, on a slow database, an edit can put back an old rate, or a rate can undo an edit.
 
 ## Rules that must hold
 

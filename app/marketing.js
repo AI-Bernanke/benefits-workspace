@@ -4,7 +4,7 @@
    Per plan-type tab, one current plan sits on the left and the group's proposed plans of that type to its right.
    Claude judges each proposed value against current (mkcompare/<optionId>--<currentId>), green when better for employees, red when worse.
    Cost: rates per proposed plan, priced on the current plan's enrollment.
-   Shares the page's globals: state, data, loaded, db, write, uid, esc, $, notice, go, client, year, plansFor, planCat, the coverage helpers,
+   Shares the page's globals: state, data, loaded, db, write, saveGrid, uid, esc, $, notice, go, client, year, plansFor, planCat, the coverage helpers,
    layoutFor, entryRow, secLabel, rowLabel, colLabel, cell, COL_IN, viewYearBody, errText, Premium, Census, Rules, job. */
 const Marketing = (() => {
   const running = new Map(), failed = {};
@@ -273,7 +273,7 @@ ${JSON.stringify(ask.map(x => ({id:x.id, benefit:x.benefit, network:x.network, c
     if(n == null) delete rates[input.dataset.tier]; else rates[input.dataset.tier] = n;
     o.rates = rates;
     notice("");
-    await saveDoc("plans/" + o.id, Object.assign({}, o, {rates, updatedAt:Date.now()}));
+    await saveGrid(o.id, {rates:Object.assign({}, rates, {[input.dataset.tier]:n})});   // null clears one
   }
   function askDeleteGroup(opener){
     const g = group(); if(!g) return;
