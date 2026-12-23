@@ -69,7 +69,7 @@ button,input,select{font:inherit;color:inherit}
 .tab .n{font-size:12px;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-ink);padding:1px 7px;border-radius:var(--rp);margin-left:6px}
 .panelhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .panelhead h2{font-size:22px;font-weight:700;font-family:var(--dfont)}
-.scroll{overflow-x:auto;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--surface)}
+.scroll{position:relative;overflow-x:auto;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--surface)}
 table{border-collapse:collapse;width:100%}
 th,td{padding:11px 16px;text-align:left;vertical-align:top;border-bottom:var(--bw) solid var(--line)}
 tr:last-child>td,tr:last-child>th{border-bottom:0}

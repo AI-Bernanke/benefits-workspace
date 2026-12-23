@@ -10,6 +10,7 @@ This is 0.01 Alpha, a public MIT-licensed project. Never commit client or employ
 
 - `npm start`: local copy at http://localhost:5173, data in `dev/data` (git-ignored)
 - `npm test`: every script parses, `index.html` loads every file, and the local server behaves
+- `npm run test:e2e`: opens the screens in light, dark and phone width, presses their buttons, and runs whole jobs in a real browser. It does not reach what appears only after Claude answers or a file is uploaded. Once per computer: `npm ci && npx playwright install chromium`
 - `npm run bundle`: one-file build in `dist/` for the Claude version
 - `npm run package`: both downloads, as zip files in `dist/`
 
@@ -93,9 +94,15 @@ Real data already exists in these shapes. Keep reading old records when a shape 
 
 Plain, short, sentence case. Say what happened and what to do next. No jargon, no exclamation points, no all-caps labels.
 
+## Tests and merging
+
+- Browser tests live in `e2e/`. Each one starts its own server on made-up data, so they never touch `dev/data`. A new screen goes in the list in `e2e/screens.mjs`.
+- `main` takes pull requests only, once GitHub's `Tests` and `Browser tests` checks pass.
+- Playwright is the only npm package, and only for tests. The app itself still installs nothing.
+
 ## Checking a change
 
-1. `npm test`
+1. `npm test` and `npm run test:e2e`
 2. `npm start`, then use the screen you changed in light and dark, with the chat open and closed, and at phone width.
 3. For anything that asks Claude, try it with a real key and a real document.
 

@@ -11,6 +11,7 @@
     "start": "node dev/server.mjs",
     "check": "node scripts/check.mjs",
     "test": "node scripts/check.mjs && node --test",
+    "test:e2e": "playwright test",
     "bundle": "node scripts/bundle.mjs",
     "package": "node scripts/package.mjs"
   },
@@ -18,5 +19,8 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AI-Bernanke/benefits-workspace.git"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

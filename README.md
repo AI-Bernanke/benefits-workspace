@@ -52,6 +52,7 @@ Changes, bug reports and ideas are welcome. See [CONTRIBUTING.md](CONTRIBUTING.m
 |---|---|
 | `npm start` | Runs the local version at http://localhost:5173 |
 | `npm test` | Checks the app files, the local server and SSN handling |
+| `npm run test:e2e` | Opens the screens in a real browser and presses their buttons, except those that need an answer from Claude or an uploaded file. Needs `npm ci` and `npx playwright install chromium` once |
 | `npm run bundle` | Writes the whole app to one file, `dist/benefits-workspace.html` |
 | `npm run package` | Writes both zip files to `dist/` |
 

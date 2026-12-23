@@ -1,0 +1,65 @@
+// What every browser test shares: a private server, made-up data, and a watch for page errors and calls to other sites.
+import { test as base, expect } from "@playwright/test";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createServer } from "../dev/server.mjs";
+
+// Made-up records only. Never put real client or employee data here.
+const cell = (value, page = 1) => ({ value, page, quote: value });
+const plan = (id, planName, carrier, planType, ded, rate, createdAt) => ({
+  id, clientId: "c1", yearId: "y1", planName, carrier, planType, sourceFile: "sample.pdf", createdAt, updatedAt: createdAt,
+  columns: [{ id: "inn", name: "In-network" }, { id: "oon", name: "Out-of-network" }],
+  benefits: { ded_ind: { inn: cell(ded), oon: cell("$5,000") }, ded_fam: { inn: cell("$3,000"), oon: cell("$10,000") }, pcp: { inn: cell("$25 copay", 2), oon: cell("40%", 2) } },
+  tierCount: 4, rates: { EE: rate, ES: rate * 2, EC: rate * 1.8, FAM: rate * 3 }, enroll: { EE: 20, ES: 5, EC: 4, FAM: 8 },
+});
+export const SEED = {
+  "clients/c1": { id: "c1", name: "Sample Bakery", createdAt: 1, profile: { state: "OH", employees: 60, industry: "Retail" } },
+  "years/y1": { id: "y1", clientId: "c1", year: "2027", createdAt: 2 },
+  "plans/p1": plan("p1", "Gold PPO 1500", "Sample Health", "PPO", "$1,500", 600, 3),
+  "plans/p2": plan("p2", "Silver PPO 3000", "Sample Health", "PPO", "$3,000", 480, 4),
+  "contribs/s1": { id: "s1", yearId: "y1", clientId: "c1", name: "Current", slots: { p1: { method: "split", vals: { split: { ee: 80, dep: 50 } } } }, createdAt: 5 },
+  "mkgroups/g1": { id: "g1", yearId: "y1", clientId: "c1", name: "Renewal options", current: {}, createdAt: 6 },
+  "plans/o1": { ...plan("o1", "Gold PPO 2000", "Example Mutual", "PPO", "$2,000", 560, 7), role: "option", groupId: "g1" },
+  "oedocs/d1": {
+    id: "d1", type: "guide", clientId: "c1", yearId: "y1", name: "Sample Bakery 2027 benefits guide", lang: "en", details: {}, opt: { covs: ["medical"], sid: "s1" }, ok: [], createdAt: 8, updatedAt: 8,
+    pages: [
+      { id: "cover", layout: "cover", title: "Your 2027 benefits", sub: "Sample Bakery" },
+      { id: "start", layout: "content", title: "Getting started", sub: "", blocks: [{ type: "text", title: "", text: "Read this guide, then choose your plans." }, { type: "cards", items: [{ title: "Compare", text: "Look at both plans." }, { title: "Choose", text: "Pick the one that suits you." }] }] },
+      { id: "back", layout: "back", title: "Questions?", sub: "[HR contact name, phone and email]" },
+    ],
+  },
+};
+
+// Opens fresh copies of the app: `const { page, saved } = await open(SEED)`. `saved()` reads what is on disk through the server.
+export const test = base.extend({
+  open: async ({ browser, contextOptions }, use) => {
+    const cleanups = [], problems = [];
+    await use(async (seed = {}) => {
+      const dataDir = await mkdtemp(path.join(tmpdir(), "benefits-e2e-"));
+      await writeFile(path.join(dataDir, "db.json"), JSON.stringify(seed));
+      const server = await createServer({ dataDir, env: {}, envFile: path.join(dataDir, ".env") });
+      await new Promise(r => server.listen(0, "127.0.0.1", r));
+      const url = `http://127.0.0.1:${server.address().port}`, context = await browser.newContext(contextOptions), page = await context.newPage();
+      page.on("pageerror", e => problems.push(`Page error: ${e.message}`));
+      // Tests run with Claude off, so the server turning down a request to it is expected.
+      page.on("console", m => { if (m.type() === "error" && !m.location().url.endsWith("/api/sample")) problems.push(`Console error: ${m.text()}`); });
+      // Watches every tab, and stops the call before it leaves this computer.
+      await context.route(u => /^https?:/.test(u.href) && !u.href.startsWith(url), r => r.abort());
+      context.on("request", r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(url)) problems.push(`Contacted another site: ${r.url()}`); });
+      const close = async () => { await context.close(); server.closeAllConnections(); await new Promise(r => server.close(r)); await rm(dataDir, { recursive: true, force: true, maxRetries: 5 }); };
+      cleanups.push(close);
+      await page.goto(url);
+      // Each kind of record redraws the screen as it arrives, so wait for all of them.
+      await page.waitForFunction(`dbState === "ready" && Object.values(loaded).every(Boolean)`);
+      return {
+        page, url, problems,
+        saved: async () => (await fetch(url + "/api/db", { headers: { "x-benefits-local": "1" } })).json(),
+        close: async () => { cleanups.splice(cleanups.indexOf(close), 1); await close(); },
+      };
+    });
+    for (const c of cleanups) await c();
+    expect(problems, "The page should run without errors and contact no other site").toEqual([]);
+  },
+});
+export { expect };
