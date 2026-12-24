@@ -2,7 +2,7 @@
 /* Enrollment, rates and premium under the side-by-side grid, and the Excel export of that view.
    Rates are monthly. Enrollment comes from the year's newest census (matched to plans by name) unless an analyst types a count.
    Shares the page's globals: state, data, db, notice, esc, client, year, yearLabel, plansFor, planCat, PLAN_TYPES,
-   layoutFor, layoutRows, entryRow, secLabel, rowLabel, colLabel, sameLabel, Census, viewYearBody. */
+   layoutFor, layoutRows, entryRow, secLabel, rowLabel, colLabel, sameLabel, Census, saveGrid, viewYearBody. */
 const Premium = (() => {
   const SETS = {4:["EE","ES","EC","FAM"], 3:["EE","E1","FAM"], 2:["EE","FAM"]};
   const NAME = {EE:"Employee only", ES:"Employee + spouse", EC:"Employee + child(ren)", E1:"Employee + one", FAM:"Family"};
@@ -118,8 +118,8 @@ const Premium = (() => {
     return `<input class="pmi num" id="pm-${p.id}-enroll-${t}" data-plan="${esc(p.id)}" data-pf="enroll.${t}" inputmode="numeric" value="${r.manual != null ? r.manual : ""}" placeholder="${r.census != null ? r.census : 0}" aria-label="${label}">${note}`;
   }
   function rateCell(p, t, f){
-    const r = f.rows[t];
-    return `<span class="pm-cur">$<input class="pmi num" id="pm-${p.id}-rates-${t}" data-plan="${esc(p.id)}" data-pf="rates.${t}" inputmode="decimal" value="${rateText(p, r.rate)}" placeholder="0.00" aria-label="${esc(p.planName || "Plan")}, ${esc(keyName(p, t))}, monthly rate"></span>`;
+    const r = f.rows[t], was = StartYear.oldRate(p, t), wid = `pm-${esc(p.id)}-was-${t}`;   // last year's rate is only shown, never used
+    return `<span class="pm-cur">$<input class="pmi num" id="pm-${p.id}-rates-${t}" data-plan="${esc(p.id)}" data-pf="rates.${t}" inputmode="decimal" value="${rateText(p, r.rate)}" placeholder="0.00" aria-label="${esc(p.planName || "Plan")}, ${esc(keyName(p, t))}, monthly rate"${was ? ` aria-describedby="${wid}"` : ""}></span>${was ? `<small class="pm-src" id="${wid}">${esc(was)}</small>` : ""}`;
   }
   // What the rates and volumes mean, in one or two sentences.
   function basisNote(cov, plans, src){
@@ -138,10 +138,10 @@ const Premium = (() => {
     const keys = ALL_KEYS.filter(t => plans.some(p => keysOf(p).includes(t)));
     const cells = (t, fn) => plans.map(p => keysOf(p).includes(t) ? fn(p, t, F.get(p.id)) : dash);
     const rowName = t => c.basis === "volume" ? "Rate" : keyName(plans[0], t);
-    let h = `<section class="pm" id="pmBlock"><div class="panelhead"><h2>${tiered ? "Enrollment and premium" : c.basis === "head" ? "Employees and premium" : "Volume and premium"}</h2></div><p class="pm-note">${basisNote(cov, plans, src)}</p>
+    let h = `<section class="pm" id="pmBlock"><div class="panelhead"><h2>${tiered ? "Enrollment and premium" : c.basis === "head" ? "Employees and premium" : "Volume and premium"}</h2></div><p class="pm-note">${basisNote(cov, plans, src)}${StartYear.ratesNote(plans)}</p>
       <div class="scroll"><table class="cmp pmt"><thead><tr><th class="rowlab">Plan</th>${plans.map(p => `<th><div class="pname">${esc(p.planName || "Untitled plan")}</div></th>`).join("")}</tr></thead><tbody>`;
     if(tiered){
-      h += row("Rate structure", plans.map(p => `<select class="pmi pm-sel" id="pm-${p.id}-tierCount" data-plan="${esc(p.id)}" data-pf="tierCount" aria-label="Rate structure for ${esc(p.planName || "this plan")}">${[4, 3, 2].map(n => `<option value="${n}"${p.tierCount === n ? " selected" : ""}>${n}-tier</option>`).join("")}</select>`));
+      h += row("Rate structure", plans.map(p => `<select class="pmi pm-sel" id="pm-${p.id}-tierCount" data-plan="${esc(p.id)}" data-pf="tierCount" aria-label="Rate structure for ${esc(p.planName || "this plan")}"${StartYear.tierNote(p) ? ` aria-describedby="pm-${esc(p.id)}-was"` : ""}>${[4, 3, 2].map(n => `<option value="${n}"${p.tierCount === n ? " selected" : ""}>${n}-tier</option>`).join("")}</select>${StartYear.tierNote(p) ? `<small class="pm-src" id="pm-${esc(p.id)}-was">${esc(StartYear.tierNote(p))}</small>` : ""}`));
       if(src.census) h += row("Census plan", plans.map(p => censusCell(p, src, F.get(p.id))));
     }
     if(c.units && c.units.length > 1) h += row("Rate is per", plans.map(p => `<select class="pmi pm-sel" id="pm-${p.id}-rateUnit" data-plan="${esc(p.id)}" data-pf="rateUnit" aria-label="Rate unit for ${esc(p.planName || "this plan")}">${c.units.map(n => `<option value="${n}"${divOf(p) === n ? " selected" : ""}>${n === 10 ? "$10 of weekly benefit" : n === 100 ? "$100 of monthly payroll" : per(n)}</option>`).join("")}</select>`));
@@ -196,11 +196,6 @@ const Premium = (() => {
   }
 
   /* ---------- editing ---------- */
-  async function store(p, patch){
-    if(!db){ notice("You need to be signed in with edit access to save to the shared workspace.", true); return; }
-    try{ await db.doc("plans/" + p.id).update(patch); }
-    catch(e){ notice("That change could not be saved. " + ((e && e.message) || "You may not have edit access."), true); }
-  }
   function onInput(t){
     const p = planById(t.dataset.plan); if(!p) return;
     const [field, tier] = t.dataset.pf.split(".");
@@ -216,16 +211,16 @@ const Premium = (() => {
     const p = planById(t.dataset.plan); if(!p) return;
     const [field, tier] = t.dataset.pf.split(".");
     if(field === "tierCount"){
-      p.tierCount = +t.value; store(p, {tierCount:p.tierCount});
+      p.tierCount = +t.value; saveGrid(p.id, {tierCount:p.tierCount});
       viewYearBody(); $(t.id)?.focus(); return;
     }
     if(field === "rateUnit"){
-      p.rateUnit = +t.value; store(p, {rateUnit:p.rateUnit});
+      p.rateUnit = +t.value; saveGrid(p.id, {rateUnit:p.rateUnit});
       viewYearBody(); $(t.id)?.focus(); return;
     }
     if(field === "censusPlan"){
       if(t.value) p.censusPlan = t.value; else delete p.censusPlan;
-      store(p, {censusPlan:t.value}); viewYearBody(); $(t.id)?.focus(); return;
+      saveGrid(p.id, {censusPlan:t.value}); viewYearBody(); $(t.id)?.focus(); return;
     }
     const v = parseField(p, field, t.value);
     if(Number.isNaN(v)){ notice(field === "rates" ? `Enter a monthly rate as a number, such as ${basisOf(p) === "tier" ? "512.40" : "0.125"}.` : field === "vols" && basisOf(p) !== "head" ? "Enter the volume as a dollar amount, such as 4,500,000." : "Enter a whole number of people, such as 12."); return; }
@@ -233,7 +228,7 @@ const Premium = (() => {
     if(field === "rates") t.value = rateText(p, v);
     else if(field === "vols" && basisOf(p) !== "head") t.value = amount(v).replace(/\.00$/, "");
     // Send the field's full set of values: right whether the database merges nested fields or replaces them. null clears one.
-    store(p, {[field]:Object.assign({}, live(p)[field], {[tier]:v})});
+    saveGrid(p.id, {[field]:Object.assign({}, live(p)[field], {[tier]:v})});
     // A count typed back to match the census goes back to following the census.
     if(field === "enroll") { paintCountNote(p, tier, t); }
   }
@@ -268,7 +263,8 @@ const Premium = (() => {
     perPlan("Carrier", plans.map(p => p.carrier || null));
     const cov = covOf(plans[0]), basis = COV[cov].basis, tiered = basis === "tier", p1 = plans[0];
     if(COV[cov].types.length) perPlan("Plan type", plans.map(p => p.planType || "Other"));
-    perPlan("Source file", plans.map(p => p.sourceFile || null));
+    perPlan("Source file", plans.map(p => p.sourceFile ? p.sourceFile + StartYear.fileYear(p, ", ") : null));
+    if(plans.some(StartYear.unchecked)) perPlan("Checked", plans.map(p => StartYear.forChat(p) || null));
     for(const s of L.sections){
       rows.push([]); rows.push([secLabel(s)]);
       for(const r of s.rows) rows.push([rowLabel(r), ...plans.flatMap(p => {

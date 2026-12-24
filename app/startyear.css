@@ -1,0 +1,30 @@
+/* Start from last year: the offer and notice on the plan year page, the window, and the match box on the review screen. */
+.sy-offer .btn,#syDlg .btn{white-space:normal;text-align:center;overflow-wrap:anywhere}
+.sy-offer p{max-width:60ch;overflow-wrap:anywhere}
+.sy-note{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.sy-note span{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.sy-note b{display:block;font-size:15px}
+
+#syDlg{width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow-y:auto}
+#syDlg form{padding-bottom:0}
+#syDlg h2:focus{outline:0}
+#syDlg p{overflow-wrap:anywhere}
+#syBody{display:flex;flex-direction:column;gap:14px}
+#syDlg .dlg-acts{position:sticky;bottom:0;flex-wrap:wrap;margin:0 -24px;padding:14px 24px 20px;background:var(--surface);border-top:var(--bw) solid var(--line)}
+.sy-field{display:flex;flex-direction:column;gap:5px;font-size:13.5px;font-weight:500;color:var(--muted)}
+.sy-field .field{width:100%;color:var(--ink);font-size:15px}
+.sy-set{border:0;margin:0;padding:0;min-width:0}
+.sy-set legend{padding:0;margin-bottom:6px;font-weight:600}
+.sy-set p{font-size:13.5px;margin-bottom:8px}
+.sy-set .oe-chips{flex-direction:column;flex-wrap:nowrap;gap:2px}
+.sy-set .oe-chips label{align-items:flex-start;padding:5px 0}
+.sy-set .oe-chips span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:900px){.sy-set .oe-chips label{min-height:44px;align-items:center}}
+
+.planhead .sy-match{flex:1 1 100%;min-width:0;display:flex;flex-direction:column;gap:7px}
+.planhead .sy-match label{flex:none}
+.sy-hint{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:14px}
+.sy-hint span{min-width:0;overflow-wrap:anywhere}
+#syLeft{overflow-wrap:anywhere}
+.cmp th .pm-warn{font-size:13px;font-weight:600}
+#syGuide:empty{margin-top:-13px}   /* takes back the form's gap; it stays on the page because screen readers listen to it */

@@ -52,10 +52,10 @@ test("deleting a plan year asks first, then removes everything in it and nothing
 
 test("saved text shows as text and never runs as code", async ({ open }) => {
   // Breaks out of an attribute as well as out of ordinary text, in every field people or Claude can fill in.
-  const evil = `"><img src=x onerror=window.ran=1>`, seed = structuredClone(SEED), typed = ["name", "year", "planName", "carrier", "title", "sub", "text", "value", "quote", "sourceFile", "industry"];
-  (function fill(o) { for (const k in o) if (o[k] && typeof o[k] === "object") fill(o[k]); else if (typeof o[k] === "string" && typed.includes(k)) o[k] = evil; })(seed);
+  const evil = `"><img src=x onerror=window.ran=1>`, evilSeed = more => { const seed = structuredClone({ ...SEED, ...more }); fill(seed); return seed; }, typed = ["name", "year", "planName", "carrier", "title", "sub", "text", "value", "quote", "sourceFile", "industry", "fileYear"];
+  function fill(o) { for (const k in o) if (o[k] && typeof o[k] === "object") fill(o[k]); else if (typeof o[k] === "string" && typed.includes(k)) o[k] = evil; }
   for (const screen of SCREENS) {
-    const { page, close } = await open(seed);
+    const { page, close } = await open(evilSeed(screen.seed));
     await show(page, screen);
     expect(await page.evaluate(() => [window.ran, document.querySelectorAll('img[src="x"]').length]), screen.name).toEqual([undefined, 0]);
     await close();

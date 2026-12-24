@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="bench.css">
 <link rel="stylesheet" href="contracts.css">
 <link rel="stylesheet" href="oe.css">
+<link rel="stylesheet" href="startyear.css">
 </head>
 <body>
 
@@ -37,7 +38,7 @@
   </nav>
   <div class="scrim" data-act="nav-close" hidden></div>
   <main class="wrap">
-    <div id="notice" hidden></div>
+    <div id="notice" role="status" hidden></div>
     <div id="app"><div class="empty">Loading clients…</div></div>
   </main>
   <aside class="chatpanel" id="chatPanel" aria-label="Chat with Claude"></aside>
@@ -61,6 +62,7 @@
 <script src="design.js"></script>
 <script src="studio.js"></script>
 <script src="oe.js"></script>
+<script src="startyear.js"></script>
 <script src="chat.js"></script>
 <script>
 "use strict";
@@ -167,7 +169,7 @@ function layoutFor(yearId, cov){
   return doc ? cleanLayout(doc) : defaultLayout(yearId, cov);
 }
 // A draft can hold plans from several coverages, so it keeps a working copy of each coverage's layout.
-function draftLayout(d, cov){ return d.layouts[cov] || (d.layouts[cov] = JSON.parse(JSON.stringify(layoutFor(state.yearId, cov)))); }
+function draftLayout(d, cov){ return d.layouts[cov] || (d.layouts[cov] = JSON.parse(JSON.stringify(layoutFor(d.yearId, cov)))); }
 const draftCovOf = (d, test) => Object.keys(d.layouts).find(k => d.layouts[k].sections.some(test));
 const layoutRows = L => L.sections.flatMap(s => s.rows.map(r => ({key:r.key, label:r.label, section:s})));
 // What a row asks for: the standard description, unless the analyst renamed the row.
@@ -229,8 +231,13 @@ function applyTypeColumns(p){
   if(singleNetwork(p.planType)){ if(has && colEmpty(p, "oon")) dropColumn(p, "oon"); }
   else if(!has){ const at = p.columns.findIndex(c => c.id === "inn"); addColumn(p, {...COL_OUT}, at < 0 ? 0 : at + 1); }
 }
+// Once a save that stopped partway has stored a plan, its coverage stays: another one would blank the rates and enrollment on that record. Says why, or "" when it can change.
+function fixedCoverage(p, cov){
+  return p.savedAs && cov !== covOf(p) ? `${p.planName || "This plan"} is already saved under ${covName(covOf(p))}, so its coverage can't change here. Save the rest, then use Edit to change it.` : "";
+}
 // Moving a draft plan to another coverage: rows come from that coverage's layout, standard columns are swapped, added ones stay.
 function changeCoverage(p, cov, L){
+  const no = fixedCoverage(p, cov); if(no) throw new Error(no);
   if(cov === "medical") delete p.coverage; else p.coverage = cov;
   p.planType = normType(cov, p.planType);
   const inn = p.columns.find(c => c.id === "inn");
@@ -244,6 +251,13 @@ function cleanVols(o, places){
   const out = {}, m = 10 ** places;
   if(o && typeof o === "object") for(const k of VOL_KEYS){ const v = o[k]; if(v != null && v !== "" && Number.isFinite(+v) && +v >= 0) out[k] = Math.round(+v * m) / m; }
   return out;
+}
+// What only the review screen knows about a draft plan: whether it was read from a PDF, the copied plan it replaces, and the record it is saved as.
+function keepDraft(next, prev){
+  const no = fixedCoverage(prev, covOf(next)); if(no) throw new Error(no);
+  for(const k of ["fromPdf","saveId","savedAs","seen","stale"]) if(prev[k] !== undefined) next[k] = prev[k];
+  if(prev.match && covOf(prev) === covOf(next)) next.match = prev.match; else delete next.match;
+  return next;
 }
 function cleanNums(o, int){
   const out = {};
@@ -265,6 +279,7 @@ function cleanPlan(p, sourceFile){
   if(typeof p.pdfAssetId === "string" && /^[\w-]{1,100}$/.test(p.pdfAssetId)) out.pdfAssetId = p.pdfAssetId;
   if(typeof p.censusPlan === "string" && p.censusPlan) out.censusPlan = p.censusPlan.slice(0,160);
   if(p.role === "option" && typeof p.groupId === "string" && /^[\w-]{1,60}$/.test(p.groupId)){ out.role = "option"; out.groupId = p.groupId; }
+  const from = StartYear.cleanFrom(p.from); if(from) out.from = from;   // copied from an earlier plan year
   // Rows added to this one plan before layouts existed; kept so the layout can find them by name.
   const legacy = (Array.isArray(p.legacyRows) ? p.legacyRows : Array.isArray(p.rows) ? p.rows.filter(r => r && r.custom) : [])
     .filter(r => r && ID_RE.test(r.key) && String(r.label ?? "").trim()).slice(0,60).map(r => ({key:r.key, label:String(r.label).trim().slice(0,80)}));
@@ -284,7 +299,10 @@ function cleanPlan(p, sourceFile){
   for(const k of Object.keys(src).slice(0,150)){
     if(!ID_RE.test(k) || !src[k] || typeof src[k] !== "object") continue;
     out.benefits[k] = {};
-    for(const c of columns) out.benefits[k][c.id] = cleanEntry(src[k][c.id]);
+    for(const c of columns){
+      const e = out.benefits[k][c.id] = cleanEntry(src[k][c.id]);
+      if(from && src[k][c.id] && src[k][c.id].year) e.year = String(src[k][c.id].year).slice(0,40);   // the page and quote are from that year's PDF
+    }
   }
   // A fresh extraction, or a plan saved before columns existed: HMO and EPO keep in-network only when out-of-network is empty or not covered.
   if(fresh && singleNetwork(type) && colEmpty(out, "oon")) dropColumn(out, "oon");
@@ -293,11 +311,13 @@ function cleanPlan(p, sourceFile){
 // Open plans on the review screen with a working copy of the year's layout.
 function openDraft(d){
   // Plans uploaded from Marketing, or a proposed plan being edited, are saved back as proposed plans in their group.
+  const ex = d.editId && data.plans.find(x => x.id === d.editId);
+  if(ex) d.seen = StartYear.looks(ex);   // so a save can tell when someone else has changed the plan since
   if(!d.mk){
-    const ex = d.editId && data.plans.find(x => x.id === d.editId);
     if(ex && ex.role === "option") d.mk = {groupId:ex.groupId};
     else if(!d.editId && (state.view === "year" || state.view === "upload") && state.section === "marketing" && state.mkGroup) d.mk = {groupId:state.mkGroup};
   }
+  d.clientId = state.clientId; d.yearId = state.yearId;   // where it is saved, wherever the person is by then
   d.layouts = {};
   d.dirty = new Set();   // coverages whose layout was changed in this draft
   d.ruleSaid = d.ruleRows ? landRuleRows(d, d.ruleRows, d.plans) : [];
@@ -506,10 +526,12 @@ function listYears(){
 // The menu a plan year opens to: one card per tool, the same places the sidebar lists.
 function viewYearHome(){
   const c = client(), y = year(); if(!y){ app.innerHTML = ""; return; }
+  const a = document.activeElement, focused = a && a.id && app.contains(a) ? a.id : null;   // saved data arriving redraws this page
   const np = plansFor(y.id).length, nc = (data.censuses || []).filter(x => x.yearId === y.id).length;
   const card = (act, sec, title, text, status) => `<button type="button" class="toolcard" data-act="${act}"${act === "nav-tool" ? ` data-id="${esc(y.id)}" data-client="${esc(y.clientId)}" data-sec="${sec}"` : ""}>
     <b>${title}</b><span class="tc-text">${text}</span><span class="tc-status">${status}</span></button>`;
   app.innerHTML = `<div class="head"><div><h1>${esc(c ? c.name : "")} <span class="yr">${esc(yearLabel(y))}</span></h1><p>Pick a tool to work on this plan year. You can also pick one from the sidebar.</p></div></div>
+    ${StartYear.home(y)}
     <div class="toolgrid">
       ${card("nav-tool", "summaries", "Benefit summaries", "Upload carrier PDFs for medical, dental, vision, life and more, check the values against their sources, and compare plans side by side.", !loaded.plans ? "Loading…" : np ? plural(np, "plan") + " saved" : "No plans yet")}
       ${card("nav-tool", "contributions", "Contribution analysis", "Set what the employer pays, see what employees pay per paycheck, and compare scenarios such as the renewal.", (n => n ? plural(n, "scenario") : "Not started yet")(Contrib.count(y.id)))}
@@ -519,6 +541,7 @@ function viewYearHome(){
       ${card("nav-tool", "guides", "Enrollment guides", "Make a benefits guide for employees from this year's plans and costs, edit it page by page, and export it to PowerPoint.", (n => n ? plural(n, "guide") + " saved" : "None yet")(OE.count("guide", y.id)))}
       ${card("nav-tool", "decks", "Enrollment presentations", "Make slides with speaker notes for the open enrollment meeting, in the client's colors.", (n => n ? plural(n, "presentation") + " saved" : "None yet")(OE.count("deck", y.id)))}
     </div>`;
+  if(focused) $(focused)?.focus({preventScroll:true});
   Chat.paint();
 }
 function viewTool(){ app.innerHTML = `<div id="yearBody"></div>`; paintTool(); }
@@ -527,7 +550,13 @@ function viewYear(){
   app.innerHTML = `<div id="yearBody"></div>`;
   viewYearBody();
 }
-function viewYearBody(){ viewYearBodyMain(); Chat.paint(); }
+function viewYearBody(){
+  // Marking copied plans as checked moves the focus along, and it must survive the redraw when the save comes back.
+  const a = document.activeElement, focused = a && $("yearBody") && $("yearBody").contains(a) && /^(sy|covtab-)/.test(a.id) ? a.id : null;
+  viewYearBodyMain();
+  if(focused) $(focused)?.focus({preventScroll:true});
+  Chat.paint();
+}
 function viewYearBodyMain(){
   const el = $("yearBody"); if(!el) return;
   const c = client(), y = year(), plans = y ? plansFor(y.id) : [];
@@ -535,7 +564,7 @@ function viewYearBodyMain(){
   if(state.section === "summaries"){
     panel = `<div class="panelhead"><h2>Benefit summaries</h2><div class="cx-actions">${plans.length ? `<button class="btn" type="button" data-act="pm-export">Export to Excel</button>` : ""}<button class="btn primary" type="button" data-act="upload">Upload benefit summary</button></div></div>` +
       (!loaded.plans ? `<div class="empty">Loading plans…</div>` :
-       covTabsHtml(plans) + planTabs(plansOfCov(plans, currentCov())));
+       StartYear.count(plans) + covTabsHtml(plans) + planTabs(plansOfCov(plans, currentCov())));
   } else if(state.section === "marketing"){
     panel = Marketing.panel(c, y);
   } else if(state.section === "contributions"){
@@ -576,9 +605,10 @@ function compareGrid(plans, L){
   const width = plans.reduce((n, p) => n + cols(p).length, 0);
   let h = `<div class="scroll"><table class="cmp net"><thead><tr><th class="rowlab" rowspan="2">Benefit</th>` + plans.map(p => `
     <th class="pgrp first" data-planhead="${esc(p.id)}" colspan="${cols(p).length}"><div class="pname">${esc(p.planName || "Untitled plan")}</div>
-      <div class="psub">${esc(p.carrier || "Carrier not set")}</div>
-      ${p.sourceFile ? `<div class="psub">From ${esc(p.sourceFile)}</div>` : ""}
+      <div class="psub">${esc(p.carrier || "Carrier not set")}</div>${StartYear.headNote(p)}
+      ${p.sourceFile ? `<div class="psub">From ${esc(p.sourceFile + StartYear.fileYear(p, ", "))}</div>` : ""}
       <div class="acts"><button type="button" class="btn small" data-act="edit-plan" data-id="${esc(p.id)}">Edit</button>
+      ${StartYear.headButton(p)}
       <button type="button" class="btn small danger" data-act="del-plan" data-id="${esc(p.id)}">${confirmDel === p.id ? "Confirm remove" : "Remove"}</button></div></th>`).join("") +
     `</tr><tr class="colrow">` + plans.map(p => cols(p).map((c, j) => `<th class="${j ? "" : "first"}" scope="col" data-col="${esc(p.id)}|${esc(c.id)}">${esc(colLabel(c))}</th>`).join("")).join("") + `</tr></thead><tbody>`;
   for(const s of L.sections){
@@ -618,7 +648,7 @@ function drawJob(){
 }
 
 function citeBlock(e, sideLabel){
-  let h = `<div class="cite"><h4>${esc(sideLabel)}${e.page ? `<span class="pg">Page ${esc(e.page)}</span>` : ""}</h4>`;
+  let h = `<div class="cite"><h4>${esc(sideLabel)}${e.page || e.year ? `<span class="pg">${esc([e.page ? "Page " + e.page : "", e.year ? e.year + " PDF" : ""].filter(Boolean).join(", "))}</span>` : ""}</h4>`;
   if(e.page || e.quote){
     h += e.quote ? `<q>${esc(e.quote)}</q>` : `<span class="nil">No quoted text</span>`;
   } else h += `<span class="nil">No source. ${e.value ? "Entered by hand." : "Not found in the document."}</span>`;
@@ -627,7 +657,7 @@ function citeBlock(e, sideLabel){
 }
 function sourceNote(p){
   if(draftFile) return "Source: " + draftFile.name;
-  if(p.pdfAssetId) return "Source: " + (p.sourceFile || "stored PDF");
+  if(p.pdfAssetId) return "Source: " + (p.sourceFile || "stored PDF") + StartYear.fileYear(p, ", from ");
   return "No PDF attached. Choose one to re-extract.";
 }
 const UP_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>';
@@ -645,9 +675,11 @@ function viewReviewMain(){
     h += `<section class="plan"><div class="planhead">
       <label class="wide">Plan name<input class="field" id="p${i}-planName" data-p="${i}" data-f="planName" value="${esc(p.planName)}" placeholder="e.g. Gold PPO 1500" maxlength="160"></label>
       <label>Carrier<input class="field" id="p${i}-carrier" data-p="${i}" data-f="carrier" value="${esc(p.carrier)}" placeholder="e.g. Anthem" maxlength="120"></label>
-      <label>Coverage<select class="field" id="p${i}-coverage" data-p="${i}" data-f="coverage">${COVERAGES.map(k => `<option value="${k.id}"${k.id === cov ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
+      <label>Coverage<select class="field" id="p${i}-coverage" data-p="${i}" data-f="coverage"${p.savedAs ? ` disabled aria-describedby="p${i}-saved"` : ""}>${COVERAGES.map(k => `<option value="${k.id}"${k.id === cov ? " selected" : ""}>${esc(k.name)}</option>`).join("")}</select></label>
       ${types.length ? `<label>Plan type<select class="field" id="p${i}-planType" data-p="${i}" data-f="planType">${[...types, ""].map(t => `<option value="${t}"${(p.planType || "") === t ? " selected" : ""}>${t || "Other"}</option>`).join("")}</select></label>` : ""}
       ${!editing && d.plans.length > 1 ? `<button class="btn small danger" type="button" data-act="drop-draft" data-id="${i}">Remove plan</button>` : ""}
+      ${p.savedAs ? `<p class="pm-note" id="p${i}-saved">Already saved. To change its coverage, save the rest first, then use Edit.</p>` : ""}
+      ${StartYear.matchBox(d, p, i)}
     </div><div style="overflow-x:auto"><table class="edit"><thead><tr><th>Benefit</th>` +
       p.columns.map(col => `<th class="colh"><div class="colh-in"><input class="colname" id="p${i}-col-${col.id}" data-p="${i}" data-col="${col.id}" value="${esc(col.name)}" placeholder="Column name" maxlength="60" aria-label="Column name">${ncol > 1 ? `<button type="button" class="iconbtn" data-act="del-col" data-p="${i}" data-id="${col.id}" aria-label="Remove column ${esc(colLabel(col))}" title="Remove column">${X_ICON}</button>` : ""}</div></th>`).join("") +
       `<th>Source</th></tr></thead><tbody>`;
@@ -683,11 +715,13 @@ function viewReviewMain(){
           <button class="btn small rx" type="button" data-act="reextract" data-id="${i}"${rxBusy ? " disabled" : ""}>Re-extract empty cells</button></div>
       </div></section>`;
   });
+  const words = StartYear.saveWords(d), into = `Saving to ${esc(c ? c.name : "")}, plan year ${esc(y ? yearLabel(y) : "")}`;
   h += `<input type="file" id="reFile" accept="application/pdf,.pdf" hidden>
-    <div class="savebar"><span>${editing ? "Saving updates this plan and the year's layout for everyone." : `Saving to ${esc(c ? c.name : "")}, plan year ${esc(y ? yearLabel(y) : "")}`}</span>
+    <div class="savebar"><span>${editing ? (StartYear.unchecked(d.plans[0] || {}) ? "Saving marks this plan as checked and updates the year's layout for everyone." : "Saving updates this plan and the year's layout for everyone.") : words ? `${into}. ${words.text}` : into}</span>
     <div><button class="btn" type="button" data-act="discard">${editing ? "Cancel" : "Discard"}</button>
-    <button class="btn primary" type="button" data-act="save-draft" id="saveBtn">${editing ? "Save changes" : `Add ${plural(d.plans.length,"plan")} to ${esc(c ? c.name : "client")}`}</button></div></div>`;
+    <button class="btn primary" type="button" data-act="save-draft" id="saveBtn">${editing ? "Save changes" : words ? words.button : `Add ${plural(d.plans.length,"plan")} to ${esc(c ? c.name : "client")}`}</button></div></div>`;
   app.innerHTML = h;
+  if(saves.has(d)) holdReview();
 }
 // Layout edits on the review screen. They apply to the draft and are saved with it.
 function layoutEdit(act, t){
@@ -746,6 +780,32 @@ async function write(path, value){
   try{ await db.doc(path).set(value); notice(""); return true; }
   catch(e){ notice("That could not be saved. " + (e && e.message ? e.message : "You may not have edit access to this workspace."), true); return false; }
 }
+/* Writes to a saved plan that aren't finished, oldest first, for each plan. A value from the grid is a `patch`. Patches can be on their way together, because each one
+   carries the unfinished ones before it. Anything else (an edit, a chat change) waits for all earlier writes, and later ones wait for it, so neither undoes the other.
+   Nothing waits longer than 20 seconds: it fails instead, unsent, with `busy` on the error. */
+const planWrites = new Map(), gridLost = new Map();   // gridLost: for each plan, the grid fields that could not be saved, until they are or the plan's next edit says so
+// The unfinished grid values of a plan as one patch. Rates and counts go together key by key, because a cleared one is a null that a later patch no longer mentions.
+function gridPatch(id){
+  const out = {};
+  for(const {patch} of planWrites.get(id) || []) for(const f in patch) out[f] = ["rates","enroll","vols"].includes(f) ? Object.assign({}, out[f], patch[f]) : patch[f];
+  return out;
+}
+function planWrite(id, patch, run){
+  const all = planWrites.get(id) || [], w = {patch}, before = all.filter(o => !(patch && o.patch)).map(o => o.done); let timer;
+  const late = new Promise((_, no) => { if(before.length) timer = setTimeout(() => no(Object.assign(new Error("An earlier change to this plan is still being saved. Try again in a moment."), {busy:true})), 20000); });
+  const turn = Promise.race([Promise.all(before), late]).then(() => { clearTimeout(timer); return run(); });
+  planWrites.set(id, [...all, w]);
+  w.done = turn.catch(() => {}).then(() => { const left = planWrites.get(id).filter(o => o !== w); if(left.length) planWrites.set(id, left); else planWrites.delete(id); });
+  return turn;
+}
+const patchPlan = (id, patch) => planWrite(id, patch, () => db.doc("plans/" + id).update(gridPatch(id)));
+// Rates, counts, volumes and the choices around them, typed in Benefit summaries or Marketing.
+async function saveGrid(id, patch){
+  if(!db){ notice("You need to be signed in with edit access to save to the shared workspace.", true); return; }
+  const lost = failed => { const set = new Set(gridLost.get(id)); for(const f in patch) failed ? set.add(f) : set.delete(f); if(set.size) gridLost.set(id, set); else gridLost.delete(id); };
+  try{ await patchPlan(id, patch); lost(false); }
+  catch(e){ lost(true); notice("That change could not be saved. " + ((e && e.message) || "You may not have edit access."), true); }
+}
 async function addClient(form){
   const inp = form.querySelector("input"), name = inp.value.trim();
   if(!name){ inp.focus(); return; }
@@ -767,54 +827,116 @@ async function addYear(form){
   go({view:"yearhome", clientId:cid, yearId:id, section:"summaries", draft:null});
 }
 // Upload the draft's PDF once and point every plan from it at the stored copy. Returns false if it could not be stored.
-async function storePdf(d){
-  if(!draftFile || !d.plans.some(p => !p.pdfAssetId)) return true;
+async function storePdf(d, file){
+  if(!file || !d.plans.some(p => !p.pdfAssetId)) return true;
   let assets = null; try{ assets = await window.claude?.use?.("assets"); }catch(e){}
   if(!assets) return false;
   try{
-    const r = await assets.upload(draftFile);
+    const r = await assets.upload(file);
     for(const p of d.plans) if(!p.pdfAssetId) p.pdfAssetId = r.id;
-    assetFiles.set(r.id, draftFile);
+    assetFiles.set(r.id, file);
     return true;
   }catch(e){ return false; }
 }
-async function saveDraft(){
-  // Whatever goes wrong, say so and give the button back; plans already saved keep their id, so trying again never doubles them.
-  try{ await saveDraftMain(); }
-  catch(e){ console.error("Saving the reviewed plans failed", e); notice("These plans could not all be saved. " + ((e && e.message) || "") + " Try saving again.", true); const b = $("saveBtn"); if(b){ b.disabled = false; b.textContent = "Try saving again"; } }
+const saves = new Map();   // drafts being saved now, each with a promise that settles when the save is over
+// Nothing on the review screen can change while it is being saved.
+function holdReview(){ app.querySelectorAll("input,select,button").forEach(x => { x.disabled = true; }); const b = $("saveBtn"); if(b) b.textContent = "Saving…"; }
+function saveDraft(){
+  const d = state.draft;
+  if(!d || saves.has(d) || !StartYear.ready(d)) return;
+  saves.set(d, storeDraft(d, draftFile)); holdReview();
 }
-async function saveDraftMain(){
-  const d = state.draft, btn = $("saveBtn");
-  btn.disabled = true; btn.textContent = "Saving…";
-  const stored = await storePdf(d);
-  const now = Date.now();
-  const covs = new Set([...d.dirty, ...d.plans.map(covOf)]);
-  for(const cov of covs){
-    const lid = layoutId(state.yearId, cov);
-    if(!d.dirty.has(cov) && data.layouts.some(l => l.id === lid)) continue;
-    const doc = {id:lid, yearId:state.yearId, clientId:state.clientId, sections:cleanLayout(draftLayout(d, cov)).sections, updatedAt:now};
-    if(cov !== "medical") doc.coverage = cov;
-    if(!(await write("layouts/" + lid, doc))){ btn.disabled = false; btn.textContent = d.editId ? "Save changes" : "Try saving again"; return; }
-    const i = data.layouts.findIndex(l => l.id === lid);
-    if(i >= 0) data.layouts[i] = doc; else data.layouts.push(doc);
+// The person can leave while this runs, so it goes by what the draft holds, never by the screen. Plans already saved keep their id, so trying again never doubles them.
+async function storeDraft(d, file){
+  const c = data.clients.find(x => x.id === d.clientId), y = data.years.find(x => x.id === d.yearId), where = `${c ? c.name : "the client"}, plan year ${y ? yearLabel(y) : ""}`;
+  const plans = d.plans.map(p => ({p, swap:StartYear.target(d, p)})), total = plural(plans.length, "plan"), was = data.plans.find(x => x.id === d.editId);
+  let stored = true, done = false, gone = false;
+  try{ stored = await storePdf(d, file); done = await storePlans(d, plans); }
+  catch(e){
+    if(e && e.gone) gone = true;
+    else if(e && e.busy) notice(d.editId ? "An earlier change to this plan is still being saved, so these edits aren't saved yet. They are still on this screen. Try again in a moment." : "These plans could not all be saved. " + e.message, true);
+    else { console.error("Saving the reviewed plans failed", e); notice("These plans could not all be saved. " + ((e && e.message) || "") + " Try saving again.", true); }
   }
-  for(const p of d.plans){
-    const doc = cleanPlan(p, d.sourceFile);
-    const keys = new Set(layoutRows(draftLayout(d, covOf(p))).map(r => r.key));
-    for(const k in doc.benefits) if(!keys.has(k)) delete doc.benefits[k];
-    delete doc.legacyRows;
-    if(!doc.planName) doc.planName = "Untitled plan";
-    const existing = d.editId ? data.plans.find(x => x.id === d.editId) : null;
-    if(existing && covOf(existing) === covOf(p)){ for(const f of ["tierCount","rates","enroll","censusPlan","vols","rateUnit"]) if(existing[f] !== undefined) doc[f] = existing[f]; }   // edited on the grid, not here
-    if(d.mk){ doc.role = "option"; doc.groupId = d.mk.groupId; } else { delete doc.role; delete doc.groupId; }
-    const id = d.editId || p.saveId || (p.saveId = uid());
-    Object.assign(doc, {id, clientId:state.clientId, yearId:state.yearId, createdAt:existing ? existing.createdAt : now + d.plans.indexOf(p), updatedAt:now});
-    if(!(await write("plans/" + id, doc))){ btn.disabled = false; btn.textContent = d.editId ? "Save changes" : "Try saving again"; return; }
+  saves.delete(d);
+  const here = state.draft === d, noPdf = stored ? "" : " The PDF could not be stored with the plan, so Re-extract will ask you to choose the file again.";
+  const also = (d.gridLost ? ", but some rates or counts you typed just before were not. Check them on this plan." : ".") + noPdf;
+  if(gone){ if(here) go({view:"client", yearId:null, draft:null}); notice(`Nothing was saved to ${where}, because the plan year was deleted.`, true); return; }
+  if(!done){
+    if(!here && d.editId){ notice(`Your changes to ${(was || d.plans[0]).planName || "this plan"} were not saved. Open it and make them again.`, true); return; }
+    if(!here){ const rest = plans.filter(x => !x.p.savedAs); notice(`${plans.length - rest.length} of ${total} ${plans.length === 1 ? "was" : "were"} saved to ${where}. The rest were not, because saving stopped after you left the review. Add them again${rest.every(x => x.p.fromPdf) ? " from the PDF" : ""}.`, true); return; }
+    viewReview();
+    const b = $("saveBtn"); b.textContent = d.editId ? "Save changes" : "Try saving again";
+    if(!StartYear.ask(d)){ b.focus({preventScroll:true}); window.scrollTo(0, 0); }   // the message is at the top
+    return;
   }
+  if(!here){ notice(`Saved ${total} to ${where}${also}`, !!d.gridLost); return; }
   // Stay on the coverage tab the person came from when one of these plans belongs there.
   const land = d.plans.find(p => covOf(p) === state.cov) || d.plans[0], cov = covOf(land), tab = catOf(land);
   go(d.mk ? {view:"year", section:"marketing", mkGroup:d.mk.groupId, cov, mkTab:tab, draft:null} : {view:"year", section:"summaries", cov, planTab:tab, draft:null});
-  if(!stored) notice("Saved. The PDF could not be stored with the plan, so Re-extract will ask you to choose the file again.");
+  if(d.gridLost || noPdf) notice("Saved" + also, !!d.gridLost);
+}
+// A plan record the way data.plans holds it, with the grid values that are still on their way.
+const heldPlan = (id, raw) => Object.assign(cleanPlan(Object.assign({}, raw, gridPatch(id))), {id, clientId:raw.clientId, yearId:raw.yearId, createdAt:raw.createdAt, updatedAt:raw.updatedAt});
+// `known`: the plan was there before, so one empty answer isn't believed.
+async function storedPlan(id, known){
+  const raw = !db ? null : known ? await lookTwice("plans/" + id) : (await db.doc("plans/" + id).get()).data();
+  return raw ? heldPlan(id, raw) : null;
+}
+// An edit is made to the version that was opened. True, with a message, when the stored plan is another one by now.
+// `tried` is this same save, stored after all by an attempt that looked as if it had failed.
+function editIsLate(d, existing){
+  if(!d.editId || (existing && [d.seen, d.tried].includes(StartYear.looks(existing)))) return false;
+  notice(`${(existing || d.plans[0]).planName || "This plan"} was ${existing ? "changed" : "removed"} after you opened it, so your changes ${existing ? "were not" : "can't be"} saved. They are still on this screen. ${existing ? "Cancel discards them, and then you can open the new version." : "Copy anything you need, then press Cancel."}`, true);
+  return true;
+}
+// Writes the layouts, then the plans. False when it stopped; the message is already on screen.
+// However it ends, a year that turns out to be deleted takes the records created here with it, and that is what the person is told.
+async function storePlans(d, plans){
+  const made = [];
+  try{ return await storeAll(d, plans, Date.now(), made); }
+  finally{ await yearStill(d.yearId, made); }
+}
+async function storeAll(d, plans, now, made){
+  if(d.editId && editIsLate(d, await planWrite(d.editId, null, () => storedPlan(d.editId, true)))) return false;   // before the rows are written too
+  const covs = new Set([...d.dirty, ...plans.map(x => covOf(x.p))]);
+  for(const cov of covs){
+    const lid = layoutId(d.yearId, cov);
+    if(!d.dirty.has(cov) && data.layouts.some(l => l.id === lid)) continue;
+    const doc = {id:lid, yearId:d.yearId, clientId:d.clientId, sections:cleanLayout(draftLayout(d, cov)).sections, updatedAt:now};
+    if(cov !== "medical") doc.coverage = cov;
+    await yearStill(d.yearId, made); await noteLayout(made, lid);
+    if(!(await write("layouts/" + lid, doc))) return false;
+    const i = data.layouts.findIndex(l => l.id === lid);
+    if(i >= 0) data.layouts[i] = doc; else data.layouts.push(doc);
+  }
+  for(const [i, {p, swap}] of plans.entries()){
+    // A plan read from a PDF can take over a copied plan's record, so what is tied to that ID stays: contributions, rates and enrollment.
+    const keepId = d.editId || p.savedAs || swap, id = keepId || p.saveId || (p.saveId = uid());
+    if(!(await planWrite(id, null, () => storeOne(d, p, swap, id, !keepId, now, i, made)))) return false;
+  }
+  return true;
+}
+async function storeOne(d, p, swap, id, fresh, now, i, made){
+  const doc = cleanPlan(p, d.sourceFile);
+  const keys = new Set(layoutRows(draftLayout(d, covOf(p))).map(r => r.key));
+  for(const k in doc.benefits) if(!keys.has(k)) delete doc.benefits[k];
+  delete doc.legacyRows;
+  if(!doc.planName) doc.planName = "Untitled plan";
+  // The record is read again just before it is written, because someone else may have changed it while this one was being reviewed.
+  const existing = await storedPlan(id, !fresh);
+  if(swap && !p.savedAs && StartYear.changed(d, p, swap, existing)){ d.matchAsked = true; return false; }
+  if(editIsLate(d, existing)) return false;
+  if(existing && covOf(existing) === covOf(p)) for(const f of ["tierCount","rates","enroll","censusPlan","vols","rateUnit"]){ if(existing[f] !== undefined) doc[f] = existing[f]; else delete doc[f]; }   // edited on the grid, not here
+  if(d.mk){ doc.role = "option"; doc.groupId = d.mk.groupId; } else { delete doc.role; delete doc.groupId; }
+  StartYear.settle(doc, existing, !d.editId);
+  Object.assign(doc, {id, clientId:d.clientId, yearId:d.yearId, createdAt:existing ? existing.createdAt : now + i, updatedAt:now});
+  await yearStill(d.yearId, made);
+  if(fresh && !existing) made.push("plans/" + id);
+  if(d.editId) d.tried = StartYear.looks(doc);
+  if(!(await write("plans/" + id, doc))) return false;
+  if(gridLost.delete(id)) d.gridLost = true;
+  p.savedAs = id; StartYear.keep("plans", heldPlan(id, doc));   // the next edit starts from this one, however late the live update is
+  return true;
 }
 async function deletePlan(id){
   if(confirmDel !== id){ confirmDel = id; viewYearBody(); return; }
@@ -855,8 +977,34 @@ function askDeleteYear(yearId, opener){
   };
   dlg.showModal();
 }
+// Plans, layouts and scenarios the database still holds for a year, whether or not this page has heard of them.
+// Only for deleteYear, which the person asked for. A save that finds its year gone removes what it made itself (yearStill), never the whole year.
+async function clearYear(yearId){
+  for(const coll of ["plans","layouts","contribs"]) for(const d of (await db.collection(coll).where("yearId", "==", yearId).get()).docs) await db.doc(coll + "/" + d.id).delete();
+}
+// What is stored at a path, or null. One empty answer can be wrong, so it takes two, a moment apart.
+async function lookTwice(path){
+  const look = async () => (await db.doc(path).get()).data() || null;
+  return (await look()) || (await new Promise(r => setTimeout(r, 500)), look());
+}
+const yearDoc = yearId => lookTwice("years/" + yearId);
+// A longer save lists the records it creates in `made`, each just before it is written. Only what nothing says was there before counts as created:
+// a plan under a new ID, or a layout that neither this page nor the database knows.
+async function noteLayout(made, id){ if(db && !data.layouts.some(l => l.id === id) && !(await lookTwice("layouts/" + id))) made.push("layouts/" + id); }
+async function removeNew(made){
+  for(const path of made.splice(0)) try{ await db.doc(path).delete(); }catch(e){ console.error("Cleaning up after a deleted plan year failed", e); }
+}
+// Called before each write of a longer save and at its end. If someone has deleted the plan year, removes the records this save created there and stops it.
+// A record that was there before is left alone, even when that leaves one behind.
+async function yearStill(yearId, made){
+  if(!db || (await yearDoc(yearId))) return;
+  await removeNew(made);
+  throw Object.assign(new Error("Nothing was saved, because the plan year was deleted."), {gone:true});
+}
 async function deleteYear(yearId){
   if(!db) throw new Error("The shared workspace is not available in this view.");
+  if(StartYear.busy(yearId)) throw new Error("Plans are still being copied into it. Wait for that to finish.");
+  if([...saves.keys()].some(d => d.yearId === yearId)) throw new Error("Plans are still being saved into it. Wait for that to finish.");
   const y = data.years.find(x => x.id === yearId); if(!y) return;
   const cid = y.clientId;
   for(const cx of (data.censuses || []).filter(x => x.yearId === yearId)){
@@ -870,7 +1018,10 @@ async function deleteYear(yearId){
   for(const p of plansFor(yearId)) await db.doc("plans/" + p.id).delete();
   for(const l of data.layouts.filter(x => x.id === yearId || x.yearId === yearId)) await db.doc("layouts/" + l.id).delete();
   if(Rules.docOf(Rules.keyFor("year", yearId))) await db.doc("rules/" + Rules.keyFor("year", yearId)).delete();
+  await clearYear(yearId);
   await db.doc("years/" + yearId).delete();
+  // Once more, for a save elsewhere that landed just before the year went.
+  try{ await clearYear(yearId); }catch(e){ console.error("Looking for leftovers after the plan year was deleted failed", e); }
   navOpen.delete(yearId);
   if(state.yearId === yearId){ job = null; Census.reset(); Rules.leave(); go({view:"client", clientId:cid, yearId:null, draft:null}); }
   notice(`Plan year ${yearLabel(y)} was deleted.`);
@@ -969,6 +1120,7 @@ async function handleFile(file){
     job.step = 2; job.note = ""; drawJob();
     if(!plans.length) throw new Error("No plans were found in this document. Check that it is a benefit summary, or enter the plan by hand.");
     job = null;
+    for(const p of plans) p.fromPdf = true;
     openDraft({sourceFile:file.name, plans, ruleRows:rowOps});
     draftFile = file;
     viewReview();
@@ -1028,7 +1180,7 @@ async function runReextract(i){
     const cells = emptyCells(p), added = said.length ? `From your rules: ${said.join("; ")}. ` : "";
     if(!cells.length){ setRx(i, added + "Every cell has a value. Clear a cell to re-extract it."); return; }
     setRx(i, "Reading the PDF…");
-    const file = await fileForPlan(p);
+    const file = await fileForPlan(p), oldPdf = !draftFile && StartYear.fileYear(p, "");
     const doc = await docFor(file, n => setRx(i, "Reading the PDF, " + n));
     setRx(i, "Asking Claude for " + plural(cells.length, "empty cell") + "…");
     const result = await askClaude(doc, body => rxPrompt(p, cells, body), n => setRx(i, "Reading " + n));
@@ -1040,6 +1192,7 @@ async function runReextract(i){
       if(!e || e.value.trim() || e.edited) continue;   // never overwrite a value or a hand edit
       const ce = cleanEntry({value:g.value, page:g.page, quote:g.quote});
       if(!ce.value) continue;
+      if(oldPdf) ce.year = oldPdf;
       row[g.col] = ce; filled++;
       const inp = $(`p${i}-${g.row}-${g.col}`); if(inp) inp.value = ce.value;
       const col = p.columns.find(c => c.id === g.col);
@@ -1056,8 +1209,8 @@ document.addEventListener("click", e => {
   const t = e.target.closest("[data-act]"); if(!t) return;
   const act = t.dataset.act, id = t.dataset.id;
   // Moving away from an unsaved review, or from an extraction still running, takes a second click.
-  const leaving = ["nav-clients","nav-client","nav-year","open-client","open-year","nav-tool","open-rules","nav-section","open-tool","oe-nav"].includes(act);
-  const guardMsg = !leaving ? "" : state.view === "review" ? "This review isn't saved yet. Click again to leave and discard it, or save it first."
+  const leaving = ["nav-clients","nav-client","nav-year","open-client","open-year","nav-tool","open-rules","nav-section","open-tool","oe-nav","sy-check"].includes(act);
+  const guardMsg = !leaving ? "" : state.view === "review" ? saves.has(state.draft) ? "These plans are still being saved. Click again to leave; the save carries on." : "This review isn't saved yet. Click again to leave and discard it, or save it first."
     : state.view === "upload" && job && !job.error ? "The extraction is still running. Click again to leave and cancel it." : Census.guard() || Rules.guard() || Bench.guard() || Contracts.guard() || Studio.guard() || OE.guard();
   if(guardMsg){
     const key = act + ":" + (id || "") + ":" + (t.dataset.sec || "");
@@ -1081,6 +1234,7 @@ document.addEventListener("click", e => {
   if(Contracts.click(act, t)) return;
   if(Studio.click(act, t)) return;
   if(OE.click(act, t)) return;
+  if(StartYear.click(act, t)) return;
   // The client and plan year stay set, so the chat keeps its place while a tool is open.
   if(act === "open-tool") go({view:"tools", tool:id, draft:null});
   else if(act === "nav-clients") go({view:"clients", clientId:null, yearId:null, draft:null});
@@ -1176,13 +1330,18 @@ document.addEventListener("change", e => {
     if(!f || !d) return;
     if(f.type !== "application/pdf" && !/\.pdf$/i.test(f.name)){ setRx(i, "That file is not a PDF. Choose the benefit summary as a PDF."); return; }
     draftFile = f; d.sourceFile = f.name;
-    for(const p of d.plans){ delete p.pdfAssetId; p.sourceFile = f.name; }   // stored again on save
+    for(const p of d.plans){ delete p.pdfAssetId; p.sourceFile = f.name; if(p.from) delete p.from.fileYear; }   // stored again on save
     rxStatus = {}; viewReview();
     if(i !== null && d.plans[i]) runReextract(i);
   }
   else if(t.dataset.f === "coverage" && state.draft){
     const d = state.draft, p = d.plans[+t.dataset.p]; if(!p || !COV[t.value]) return;
-    changeCoverage(p, t.value, draftLayout(d, t.value)); viewReview(); $(t.id)?.focus();
+    const no = fixedCoverage(p, t.value); if(no){ t.value = covOf(p); notice(no, true); return; }
+    changeCoverage(p, t.value, draftLayout(d, t.value)); delete p.match; viewReview(); $(t.id)?.focus();
+  }
+  else if(t.dataset.f === "match" && state.draft){
+    const p = state.draft.plans[+t.dataset.p]; if(!p) return;
+    StartYear.pick(state.draft, p, t.value); viewReview(); $(t.id)?.focus();
   }
   else if(t.dataset.f === "planType" && state.draft){
     const p = state.draft.plans[+t.dataset.p]; if(!p) return;
@@ -1212,7 +1371,7 @@ async function connect(){
       data[name] = snap.docs.map(d => {
         const v = d.data(); if(!v) return null;
         if(name !== "plans") return Object.assign({}, v, {id:v.id || d.id});
-        return Object.assign(cleanPlan(v), {id:v.id || d.id, clientId:v.clientId, yearId:v.yearId, createdAt:v.createdAt, updatedAt:v.updatedAt});
+        return heldPlan(v.id || d.id, v);
       }).filter(Boolean);
       loaded[name] = true;
       if(loaded.clients && loaded.years && loaded.plans){ clearTimeout(timer); if(dbState !== "ready"){ dbState = "ready"; if(!$("notice").classList.contains("bad")) notice(""); render(); return; } }

@@ -1,11 +1,22 @@
 // Every screen that opens without an answer from Claude or an uploaded file. Add new ones here: the screen and button checks pick them up on their own.
 // `go` is the app's own navigation. `then` is a button in the main area to press after it, for screens that need one.
+// `seed` holds records it needs besides SEED, `run` is code for a screen only Claude's answer leads to, and `area` is where it draws when that isn't the main area.
 // `heading` proves the right screen opened. `quiet` marks a screen with nothing to press until someone types or picks a file.
+import { EMPTY_YEAR, COPIED_YEAR, STOPPED_YEAR } from "./fixtures.mjs";
+const at2 = { clientId: "c1", yearId: "y2" }, renewal = `openDraft({sourceFile:"renewal.pdf", plans:["Gold PPO 1750", "Bronze HDHP"].map(planName => Object.assign(blankPlan("renewal.pdf", "PPO", layoutFor("y2")), {planName, fromPdf:true}))})`;
 const at = { clientId: "c1", yearId: "y1" }, year = section => ({ view: "year", ...at, section });
 export const SCREENS = [
   { name: "clients", heading: "Clients", go: { view: "clients" } },
   { name: "client", heading: "Sample Bakery", go: { view: "client", clientId: "c1" } },
   { name: "plan year", heading: "Sample Bakery 2027", go: { view: "yearhome", ...at } },
+  { name: "empty plan year", heading: "Sample Bakery 2028", seed: EMPTY_YEAR, go: { view: "yearhome", ...at2 } },
+  { name: "start from last year", heading: "Start from an earlier plan year", seed: EMPTY_YEAR, go: { view: "yearhome", ...at2 }, then: '[data-act="sy-open"]', area: "#syDlg" },
+  { name: "copied plan year", heading: "Sample Bakery 2028", seed: COPIED_YEAR, go: { view: "yearhome", ...at2 } },
+  { name: "unfinished copy", heading: "Sample Bakery 2028", seed: STOPPED_YEAR, go: { view: "yearhome", ...at2 } },
+  { name: "copied plans", heading: "Benefit summaries", seed: COPIED_YEAR, go: { view: "year", ...at2, section: "summaries" } },
+  { name: "edit a copied plan", heading: "Edit plan", seed: COPIED_YEAR, go: { view: "year", ...at2, section: "summaries" }, then: '[data-act="edit-plan"]' },
+  { name: "match a renewal", heading: "Review extraction", seed: COPIED_YEAR, go: { view: "upload", ...at2, section: "summaries" }, run: renewal },
+  { name: "new guide from copied plans", heading: "New enrollment guide", seed: COPIED_YEAR, go: { view: "year", ...at2, section: "guides" }, then: '[data-act="oe-new"]' },
   { name: "benefit summaries", heading: "Benefit summaries", go: year("summaries") },
   { name: "upload a summary", heading: "Upload a benefit summary", go: { view: "upload", ...at, section: "summaries" } },
   { name: "review a plan", heading: "Edit plan", go: year("summaries"), then: '[data-act="edit-plan"]' },
@@ -29,6 +40,7 @@ export const SCREENS = [
 ];
 export async function show(page, screen) {
   await page.evaluate(`go(${JSON.stringify(screen.go)})`);
+  if (screen.run) await page.evaluate(screen.run);
   if (screen.then) await page.locator(`#app ${screen.then}`).first().click();
   await page.evaluate(() => document.fonts.ready);
 }
