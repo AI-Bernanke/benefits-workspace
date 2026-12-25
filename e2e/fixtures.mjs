@@ -42,6 +42,19 @@ export const COPIED_YEAR = { ...EMPTY_YEAR, "plans/n1": copied("n1", SEED["plans
 export const STOPPED_YEAR = { ...COPIED_YEAR, "years/y2": { ...EMPTY_YEAR["years/y2"], copy: { id: "k1", from: "y1", year: "2027", plans: [{ from: "p1", id: "n1" }, { from: "p2", id: "n2" }], scenario: { from: "s1", id: "n3" }, rows: true, done: false, at: 20 } } };
 delete STOPPED_YEAR["plans/n2"]; delete STOPPED_YEAR["contribs/n3"];
 
+// Renewals at different points, with dates counted from today so the same steps are late whenever the tests run.
+export const inDays = n => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + n)).toISOString().slice(0, 10); };
+const other = (n, name, days, extra = {}) => ({
+  [`clients/r${n}`]: { id: `r${n}`, name, createdAt: 30 + n }, [`years/ry${n}`]: { id: `ry${n}`, clientId: `r${n}`, year: "2027", createdAt: 40 + n },
+  ...(days == null ? {} : { [`renewals/ry${n}`]: { id: `ry${n}`, yearId: `ry${n}`, clientId: `r${n}`, date: inDays(days), createdAt: 50 + n, ...extra } }),
+});
+export const RENEWALS = {
+  "team/t1": { id: "t1", name: "Marcus", role: "am", createdAt: 21 }, "team/t2": { id: "t2", name: "Elena", role: "associate", createdAt: 22 },
+  "clients/c1": { ...SEED["clients/c1"], team: { am: "t1" } },
+  "renewals/y1": { id: "y1", yearId: "y1", clientId: "c1", date: inDays(45), createdAt: 23 },
+  ...other(1, "Example Dental", 85, { s_census: { done: true, owner: null, at: 1, by: null } }), ...other(2, "Test Logistics", 200), ...other(3, "Mock Childcare", null),
+};
+
 // Opens fresh copies of the app: `const { page, saved } = await open(SEED)`. `saved()` reads what is on disk through the server.
 export const test = base.extend({
   open: async ({ browser, contextOptions }, use) => {

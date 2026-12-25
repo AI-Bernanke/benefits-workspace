@@ -1093,7 +1093,7 @@ const Chat = (() => {
   }
 
   /* ---------- what Claude is told each turn ---------- */
-  const SECTION_NAME = {summaries:"Benefit summaries", contributions:"Contribution analysis", census:"Census", marketing:"Marketing", benchmark:"Benchmarking", guides:"Enrollment guides", decks:"Enrollment presentations"};
+  const SECTION_NAME = {renewal:"Renewal checklist", summaries:"Benefit summaries", contributions:"Contribution analysis", census:"Census", marketing:"Marketing", benchmark:"Benchmarking", guides:"Enrollment guides", decks:"Enrollment presentations"};
   function screenInfo(cx){
     if(cx.looking || state.yearId !== cx.yearId) return {on:"another plan year"};
     if(state.view === "rules") return {on:"Rules screen for this plan year", note:Rules.guard() ? "The person has unsaved edits in this rules file. Changes you propose to it can't be saved until they save or discard those." : undefined};
@@ -1106,6 +1106,7 @@ const Chat = (() => {
     if(state.view === "census-review") return {on:"Census review screen"};
     if(state.view === "census-upload") return {on:"Census upload screen"};
     if(state.view === "upload") return {on:"Benefit summary upload screen"};
+    if(state.section === "renewal") return Renewals.forChat(cx.yearId);
     const o = {on:SECTION_NAME[state.section] || state.section};
     if(state.section === "contributions"){ const sc = Contrib.list(cx.yearId).find(s => s.id === state.ctScenario); if(sc) o.scenario = sc.name; o.coverage_tab = state.cov; }
     if(state.section === "marketing"){
@@ -1346,7 +1347,7 @@ How to work:
     const d = state.view === "review" && state.draft;
     const where = OE.forChat() ? `the ${state.section === "decks" ? "presentation" : "guide"} you're editing` : state.view === "tools" ? (state.tool === "studio" ? "Designer Studio" : "Contract compare") : state.view === "yearhome" ? "this plan year's tools" : state.view === "rules" ? "this plan year's rules" : d ? (d.editId ? "the plan you're editing" : "the extraction you're reviewing")
       : state.view === "census-review" ? "a census" : state.view === "census-upload" ? "census upload" : state.view === "upload" ? "benefit summary upload"
-      : state.section === "summaries" ? `Benefit summaries${plansFor(yid).some(p => covOf(p) === state.cov) ? " (" + covName(state.cov) + ")" : ""}` : state.section === "census" ? "Census" : state.section === "marketing" ? "Marketing" : state.section === "benchmark" ? "Benchmarking" : state.section === "guides" ? "Enrollment guides" : state.section === "decks" ? "Enrollment presentations" : "Contribution analysis";
+      : state.section === "summaries" ? `Benefit summaries${plansFor(yid).some(p => covOf(p) === state.cov) ? " (" + covName(state.cov) + ")" : ""}` : state.section === "renewal" ? "Renewal checklist" : state.section === "census" ? "Census" : state.section === "marketing" ? "Marketing" : state.section === "benchmark" ? "Benchmarking" : state.section === "guides" ? "Enrollment guides" : state.section === "decks" ? "Enrollment presentations" : "Contribution analysis";
     el.textContent = `${c ? c.name : ""}, ${yearLabel(y)}. Sees ${where}.`;
   }
   function sync(full){

@@ -19,7 +19,7 @@ test("add a client, a plan year and a plan by hand, and find them after a reload
   await page.locator("#saveBtn").click();
   await expect(page.locator("table.cmp.net")).toContainText("$6,500");
   await page.reload();
-  await page.locator("#app").getByRole("button", { name: /Sample Hardware/ }).click();
+  await page.locator("#app").getByRole("button", { name: /^Sample Hardware/ }).click();
   await expect(page.locator("#yearList")).toContainText("1 benefit summary plan");
   expect(Object.values(await saved()).find(d => d.planName === "Bronze HMO").benefits.ded_ind.inn.value).toBe("$6,500");
 });

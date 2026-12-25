@@ -1,6 +1,6 @@
 # Benefits workspace
 
-A workspace for employee benefits teams. Clients hold plan years, and each plan year has benefit summaries, contribution analysis, census, marketing, benchmarking, enrollment guides and enrollment presentations. Contract compare and Designer Studio sit under Tools, and a chat with Claude works across all of it.
+A workspace for employee benefits teams. See which clients renew next as folders, a timeline or a to-do list. Clients hold plan years, and each plan year has a renewal checklist, benefit summaries, contribution analysis, census, marketing, benchmarking, enrollment guides and enrollment presentations. Contract compare and Designer Studio sit under Tools, and a chat with Claude works across all of it.
 
 **This is 0.01 Alpha, a very early version.** Expect rough edges. Start with sample or de-identified files, and check every number before it goes to a client.
 
