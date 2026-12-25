@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="contracts.css">
 <link rel="stylesheet" href="oe.css">
 <link rel="stylesheet" href="startyear.css">
+<link rel="stylesheet" href="renewals.css">
 </head>
 <body>
 
@@ -63,6 +64,7 @@
 <script src="studio.js"></script>
 <script src="oe.js"></script>
 <script src="startyear.js"></script>
+<script src="renewals.js"></script>
 <script src="chat.js"></script>
 <script>
 "use strict";
@@ -76,7 +78,7 @@ const BENEFITS = [
   {key:"specialist", group:"Services", label:"Specialist",    hint:"Specialist office visit"},
   {key:"hospital",   group:"Services", label:"Hospital",      hint:"Inpatient facility stay"}
 ];
-const SECTIONS = [["summaries","Benefit summaries"],["contributions","Contribution analysis"],["census","Census"],["marketing","Marketing"],["benchmark","Benchmarking"],["guides","Enrollment guides"],["decks","Enrollment presentations"]];
+const SECTIONS = [["renewal","Renewal checklist"],["summaries","Benefit summaries"],["contributions","Contribution analysis"],["census","Census"],["marketing","Marketing"],["benchmark","Benchmarking"],["guides","Enrollment guides"],["decks","Enrollment presentations"]];
 // Tools used now and then, outside any one plan year. They sit in their own part of the sidebar.
 const WORK_TOOLS = [["contracts","Contract compare"],["studio","Designer Studio"]];
 const MAX_PAGES = 40, MAX_CHARS = 150000;
@@ -91,8 +93,8 @@ function planCat(t){
 
 /* ---------- state ---------- */
 let state = {view:"clients", clientId:null, yearId:null, section:"summaries", cov:"medical", planTab:null, draft:null};
-const data = {clients:[], years:[], plans:[], censuses:[], layouts:[], rules:[], mkgroups:[], mkcompare:[], contribs:[], market:[], contracts:[], ctrules:[], designs:[], brand:[], oedocs:[]};
-const loaded = {clients:false, years:false, plans:false, censuses:false, layouts:false, rules:false, mkgroups:false, mkcompare:false, contribs:false, market:false, contracts:false, ctrules:false, designs:false, brand:false, oedocs:false};
+const data = {clients:[], years:[], plans:[], censuses:[], layouts:[], rules:[], mkgroups:[], mkcompare:[], contribs:[], market:[], contracts:[], ctrules:[], designs:[], brand:[], oedocs:[], renewals:[], team:[]};
+const loaded = {clients:false, years:false, plans:false, censuses:false, layouts:false, rules:false, mkgroups:false, mkcompare:false, contribs:false, market:false, contracts:false, ctrules:false, designs:false, brand:false, oedocs:false, renewals:false, team:false};
 let db = null, dbState = "loading", confirmDel = null, job = null;
 let draftFile = null;                       // the PDF behind the draft on screen, while the page is open
 let rxBusy = false, rxStatus = {}, pendingRx = null;
@@ -402,7 +404,7 @@ function refreshMain(){
   crumbs();
   renderNav();
   if((state.view === "year" || state.view === "tools") && typingInYear()){ yearDirty = true; return; }
-  if(state.view === "clients") listClients();
+  if(state.view === "clients") Renewals.refresh();
   else if(state.view === "client") listYears();
   else if(state.view === "yearhome") viewYearHome();
   else if(state.view === "year"){ if(state.section === "marketing") Marketing.paint(); else viewYearBody(); }
@@ -490,7 +492,7 @@ function openNavForm(kind, cid){
 
 function viewClients(){
   app.innerHTML = `
-    <div class="head"><div><h1>Clients</h1><p>Each client is a folder. Open one to pick a plan year and work on its benefit summaries, contribution analysis and census.</p></div></div>
+    <div class="head"><div><h1>Clients</h1><p>Each client is a folder. Open one to pick a plan year and work on its benefit summaries, contribution analysis and census.</p></div>${Renewals.head()}</div>
     <div id="clientList"></div>`;
   listClients();
 }
@@ -498,12 +500,7 @@ function listClients(){
   const el = $("clientList"); if(!el) return;
   if(!loaded.clients){ el.innerHTML = `<div class="empty">${dbState === "loading" ? "Loading clients…" : "The shared client list is not available right now."}</div>`; return; }
   if(!data.clients.length){ el.innerHTML = `<div class="empty"><p>No clients yet. Each client you add becomes a folder here and in the sidebar.</p><button class="btn primary" type="button" data-act="nav-add-client">New client</button></div>`; return; }
-  const sorted = [...data.clients].sort((a,b) => a.name.localeCompare(b.name));
-  el.innerHTML = `<div class="folders">` + sorted.map(c => {
-    const ys = data.years.filter(y => y.clientId === c.id).length;
-    const ps = data.plans.filter(p => p.clientId === c.id).length;
-    return `<button type="button" class="folder ${hueClass(c.id)}" data-act="open-client" data-id="${esc(c.id)}"><b>${esc(c.name)}</b><span class="meta"><span>${plural(ys,"plan year")}</span><span>${plural(ps,"plan")}</span></span></button>`;
-  }).join("") + `</div>`;
+  el.innerHTML = Renewals.list();
 }
 
 function viewClient(){
@@ -533,6 +530,7 @@ function viewYearHome(){
   app.innerHTML = `<div class="head"><div><h1>${esc(c ? c.name : "")} <span class="yr">${esc(yearLabel(y))}</span></h1><p>Pick a tool to work on this plan year. You can also pick one from the sidebar.</p></div></div>
     ${StartYear.home(y)}
     <div class="toolgrid">
+      ${card("nav-tool", "renewal", "Renewal checklist", "Set the renewal date and see each step from census to enrollment, when it's due and who has it.", Renewals.status(y.id))}
       ${card("nav-tool", "summaries", "Benefit summaries", "Upload carrier PDFs for medical, dental, vision, life and more, check the values against their sources, and compare plans side by side.", !loaded.plans ? "Loading…" : np ? plural(np, "plan") + " saved" : "No plans yet")}
       ${card("nav-tool", "contributions", "Contribution analysis", "Set what the employer pays, see what employees pay per paycheck, and compare scenarios such as the renewal.", (n => n ? plural(n, "scenario") : "Not started yet")(Contrib.count(y.id)))}
       ${card("nav-tool", "census", "Census", "Clean a messy census into member and subscriber lists and enrollment counts by plan and tier.", nc ? plural(nc, "saved census").replace("censuss", "censuses") : "None saved yet")}
@@ -552,7 +550,7 @@ function viewYear(){
 }
 function viewYearBody(){
   // Marking copied plans as checked moves the focus along, and it must survive the redraw when the save comes back.
-  const a = document.activeElement, focused = a && $("yearBody") && $("yearBody").contains(a) && /^(sy|covtab-)/.test(a.id) ? a.id : null;
+  const a = document.activeElement, focused = a && $("yearBody") && $("yearBody").contains(a) && /^(sy|covtab-|rn)/.test(a.id) ? a.id : null;
   viewYearBodyMain();
   if(focused) $(focused)?.focus({preventScroll:true});
   Chat.paint();
@@ -565,6 +563,8 @@ function viewYearBodyMain(){
     panel = `<div class="panelhead"><h2>Benefit summaries</h2><div class="cx-actions">${plans.length ? `<button class="btn" type="button" data-act="pm-export">Export to Excel</button>` : ""}<button class="btn primary" type="button" data-act="upload">Upload benefit summary</button></div></div>` +
       (!loaded.plans ? `<div class="empty">Loading plans…</div>` :
        StartYear.count(plans) + covTabsHtml(plans) + planTabs(plansOfCov(plans, currentCov())));
+  } else if(state.section === "renewal"){
+    panel = Renewals.panel(c, y);
   } else if(state.section === "marketing"){
     panel = Marketing.panel(c, y);
   } else if(state.section === "contributions"){
@@ -980,7 +980,7 @@ function askDeleteYear(yearId, opener){
 // Plans, layouts and scenarios the database still holds for a year, whether or not this page has heard of them.
 // Only for deleteYear, which the person asked for. A save that finds its year gone removes what it made itself (yearStill), never the whole year.
 async function clearYear(yearId){
-  for(const coll of ["plans","layouts","contribs"]) for(const d of (await db.collection(coll).where("yearId", "==", yearId).get()).docs) await db.doc(coll + "/" + d.id).delete();
+  for(const coll of ["plans","layouts","contribs","renewals"]) for(const d of (await db.collection(coll).where("yearId", "==", yearId).get()).docs) await db.doc(coll + "/" + d.id).delete();
 }
 // What is stored at a path, or null. One empty answer can be wrong, so it takes two, a moment apart.
 async function lookTwice(path){
@@ -1235,6 +1235,7 @@ document.addEventListener("click", e => {
   if(Studio.click(act, t)) return;
   if(OE.click(act, t)) return;
   if(StartYear.click(act, t)) return;
+  if(Renewals.click(act, t)) return;
   // The client and plan year stay set, so the chat keeps its place while a tool is open.
   if(act === "open-tool") go({view:"tools", tool:id, draft:null});
   else if(act === "nav-clients") go({view:"clients", clientId:null, yearId:null, draft:null});
@@ -1365,7 +1366,7 @@ async function connect(){
     notice("The shared workspace is not available in this view. Open the page signed in to claude.ai to load and save clients.", true);
     return;
   }
-  watchCensuses(); watchLayouts(); watchRules(); watchColl("mkgroups"); watchColl("mkcompare"); watchColl("contribs"); watchColl("market"); watchColl("contracts"); watchColl("ctrules"); watchColl("designs"); watchColl("brand"); watchColl("oedocs");
+  watchCensuses(); watchLayouts(); watchRules(); watchColl("mkgroups"); watchColl("mkcompare"); watchColl("contribs"); watchColl("market"); watchColl("contracts"); watchColl("ctrules"); watchColl("designs"); watchColl("brand"); watchColl("oedocs"); watchColl("renewals"); watchColl("team");
   for(const name of ["clients","years","plans"]){
     db.collection(name).onSnapshot(snap => {
       data[name] = snap.docs.map(d => {

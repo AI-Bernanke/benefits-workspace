@@ -2,11 +2,16 @@
 // `go` is the app's own navigation. `then` is a button in the main area to press after it, for screens that need one.
 // `seed` holds records it needs besides SEED, `run` is code for a screen only Claude's answer leads to, and `area` is where it draws when that isn't the main area.
 // `heading` proves the right screen opened. `quiet` marks a screen with nothing to press until someone types or picks a file.
-import { EMPTY_YEAR, COPIED_YEAR, STOPPED_YEAR } from "./fixtures.mjs";
+import { RENEWALS, EMPTY_YEAR, COPIED_YEAR, STOPPED_YEAR } from "./fixtures.mjs";
 const at2 = { clientId: "c1", yearId: "y2" }, renewal = `openDraft({sourceFile:"renewal.pdf", plans:["Gold PPO 1750", "Bronze HDHP"].map(planName => Object.assign(blankPlan("renewal.pdf", "PPO", layoutFor("y2")), {planName, fromPdf:true}))})`;
 const at = { clientId: "c1", yearId: "y1" }, year = section => ({ view: "year", ...at, section });
 export const SCREENS = [
   { name: "clients", heading: "Clients", go: { view: "clients" } },
+  { name: "client folders", heading: "Clients", seed: RENEWALS, go: { view: "clients", home: "folders" } },
+  { name: "renewal timeline", heading: "Clients", seed: RENEWALS, go: { view: "clients", home: "timeline" } },
+  { name: "to-do list", heading: "Clients", seed: RENEWALS, go: { view: "clients", home: "todo" } },
+  { name: "team", heading: "Your team", seed: RENEWALS, go: { view: "clients" }, then: '[data-act="rn-team"]', area: "#rnDlg" },
+  { name: "renewal checklist", heading: "Renewal checklist", seed: RENEWALS, go: year("renewal") },
   { name: "client", heading: "Sample Bakery", go: { view: "client", clientId: "c1" } },
   { name: "plan year", heading: "Sample Bakery 2027", go: { view: "yearhome", ...at } },
   { name: "empty plan year", heading: "Sample Bakery 2028", seed: EMPTY_YEAR, go: { view: "yearhome", ...at2 } },

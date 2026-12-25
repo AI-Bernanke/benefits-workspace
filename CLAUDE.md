@@ -31,6 +31,7 @@ This is 0.01 Alpha, a public MIT-licensed project. Never commit client or employ
 | `design.js`, `studio.js` | Page layout and PowerPoint engine; organization brand (`Brand`) and Designer Studio (`Studio`) |
 | `oe.js` | Enrollment guides and presentations (`OE`) |
 | `startyear.js` | Starting an empty plan year from an earlier one; copied plans still to check; replacing one from a PDF |
+| `renewals.js` | Renewal dates, steps, owners and team; the Folders, Timeline and To-do list views on the Clients page; the role picker |
 | `rules.js` | Plain-English rules files the team writes for Claude |
 | `chat.js` | Chat panel, saved chats, and the tools Claude can call |
 | `vendor/` | Libraries and fonts, unedited, with their licenses |
@@ -56,7 +57,7 @@ The app must not load anything from another site. Libraries and fonts go in `app
 
 | Path | Holds |
 |---|---|
-| `clients/<id>` | Name, `profile` (state, employees, industry), `brand` |
+| `clients/<id>` | Name, `profile` (state, employees, industry), `brand`, `team` (who fills each role) |
 | `years/<id>` | `clientId`, `year` (free text), `contrib`, `bench`, `oe` settings, `coverages` (tabs added). `copy`: what was copied from an earlier year, and whether it finished |
 | `plans/<id>` | A plan: coverage, columns, `benefits[row][column] = {value, page, quote, year}` (`year` only when the page and quote are from an earlier year's PDF), rates, enrollment. `role:"option"` means a proposed plan in Marketing. `from` means it was copied from an earlier year: last year's rates (shown, never added up) and whether it has been checked |
 | `layouts/<yearId>` or `<yearId>_<coverage>` | Sections and rows for one coverage in one year |
@@ -65,10 +66,13 @@ The app must not load anything from another site. Libraries and fonts go in `app
 | `contribs/<id>` | Contribution scenarios |
 | `market/<id>` | Uploaded market data |
 | `contracts`, `contracttext`, `ctrules` | Contract comparisons, contract text in pieces, contract rules |
+| `renewals/<yearId>` | Renewal date, and one field for each step someone has touched. Steps the app can see for itself (a census, rates, a guide) are worked out, not saved |
+| `team/<id>` | Name and role of people steps are given to. Labels only: they give nobody access |
 | `designs/<id>`, `brand/brokerage` | Saved looks; the organization's logo, colors and default design |
 | `oedocs/<id>` | Guides and presentations |
 | `rules/global`, `rules/c_<clientId>`, `rules/y_<yearId>` | Rules files |
 | `data/users/<id>` and `.../lists/chats` | One person's chat messages and list of chats; private to them |
+| `data/users/<id>/lists/state/home` | One person's role, and their name on the team list if they picked it. It sets the view they start on and whose steps chat lists; private to them |
 
 Real data already exists in these shapes. Keep reading old records when a shape changes. When adding something under a plan year, delete it in `deleteYear` too.
 
