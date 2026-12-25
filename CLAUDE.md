@@ -72,7 +72,7 @@ The app must not load anything from another site. Libraries and fonts go in `app
 | `oedocs/<id>` | Guides and presentations |
 | `rules/global`, `rules/c_<clientId>`, `rules/y_<yearId>` | Rules files |
 | `data/users/<id>` and `.../lists/chats` | One person's chat messages and list of chats; private to them |
-| `data/users/<id>/lists/state/home` | One person's role, which picks the view they start on; private to them |
+| `data/users/<id>/lists/state/home` | One person's role, and their name on the team list if they picked it. It sets the view they start on and whose steps chat lists; private to them |
 
 Real data already exists in these shapes. Keep reading old records when a shape changes. When adding something under a plan year, delete it in `deleteYear` too.
 

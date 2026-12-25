@@ -1,6 +1,7 @@
 // Renewal dates, steps, owners and the three views on the Clients page.
 import { test, expect, SEED, RENEWALS, COPIED_YEAR, inDays } from "./fixtures.mjs";
 import { show } from "./screens.mjs";
+import { chat, claude } from "./helpers.mjs";
 
 const list = { go: { view: "year", clientId: "c1", yearId: "y1", section: "renewal" } }, home = v => ({ go: { view: "clients", home: v } });
 const step = (page, name) => page.locator(".rn-step").filter({ hasText: name });
@@ -112,4 +113,39 @@ test("removing the date asks first, and deleting a plan year takes its renewal t
   await page.locator("#rnRemove").click(); expect((await saved())["renewals/ry1"]).toBeTruthy(); await page.locator("#rnRemove").click();
   await expect(page.locator(".rn-step")).toHaveCount(0); await expect.poll(async () => (await saved())["renewals/ry1"]).toBeFalsy();
   await page.evaluate(() => deleteYear("y1")); expect((await saved())["renewals/y1"]).toBeFalsy();
+});
+
+// What the chat was told: the workspace JSON at the start of the first question.
+const told = asked => JSON.parse(JSON.parse(asked[0]).messages[0].content[0].text.split("Workspace for this conversation (JSON):\n")[1]);
+const ask = async page => { await page.getByLabel("Message to Claude").fill("What do I need to do?"); await page.keyboard.press("Enter"); await expect(page.locator("#chatPanel")).toContainText("Here is your list."); };
+
+test("chat knows the steps of the person's role, across clients", async ({ open }) => {
+  const { page } = await open(ALL), asked = await claude(page, () => "Here is your list.");
+  await page.getByLabel("My role").selectOption("am"); await ask(page);
+  const mine = told(asked).my_renewal_steps;
+  expect(mine.who).toContain("Account manager"); expect(mine.late).toBe(1); expect(mine.clients_without_a_renewal_date).toEqual(["Mock Childcare"]);
+  expect(mine.steps[0]).toMatchObject({ client: "Example Dental", step: "Get the renewal from the carrier", due: inDays(-5), days_late: 5 });
+  expect(new Set(mine.steps.map(s => s.client)).size).toBe(3); expect(mine.steps.map(s => s.step)).not.toContain("Get the census");
+});
+
+test("picking your name narrows the list to your own steps, and chat still knows after a reload", async ({ open }) => {
+  const { page } = await open(ALL), asked = await claude(page, () => "Here is your list.");
+  await page.getByLabel("My role").selectOption({ label: "Marcus, account manager" });
+  await expect(page.getByRole("tab", { name: "Folders", selected: true })).toBeVisible();
+  await page.waitForTimeout(300); await page.reload(); await expect(page.getByLabel("My role")).toHaveValue("p:t1");
+  await page.getByRole("tab", { name: "To-do list" }).click(); await expect(page.locator('.rn-chip[aria-pressed="true"]')).toContainText("Marcus");
+  await show(page, list); await ask(page);   // from inside a plan year too
+  const mine = told(asked).my_renewal_steps;
+  expect(mine.who).toBe("Marcus (Account manager)"); expect(new Set(mine.steps.map(s => s.client))).toEqual(new Set(["Sample Bakery"])); expect(mine.steps.every(s => s.has_it === "Marcus")).toBe(true);
+});
+
+test("without a role chat is told to ask, and can look up a role, a person or one client", async ({ open }) => {
+  const { page } = await open(ALL);
+  const look = (whose, client) => page.evaluate(a => { try { return Renewals.steps(...a); } catch (e) { return { error: e.message }; } }, [whose, client]);
+  expect(await look("me")).toMatchObject({ who: "unknown", team: ["Elena", "Marcus"] });
+  expect((await look("Producer")).steps.map(s => s.step)).toEqual(Array(3).fill("Hold the renewal meeting"));
+  expect((await look("marcus")).open_steps).toBe(2);
+  expect(new Set((await look("everyone", "test logistics")).steps.map(s => s.client))).toEqual(new Set(["Test Logistics"]));
+  expect((await look("Nobody")).error).toContain("Elena, Marcus"); expect((await look("everyone", "Nowhere")).error).toContain("Nowhere");
+  const run = await chat(page); expect(JSON.parse(await run("get_renewal_steps", { whose: "Account associate" })).who).toContain("Account associate");   // with no plan year open
 });

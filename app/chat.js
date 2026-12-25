@@ -613,6 +613,9 @@ const Chat = (() => {
     {name:"export_excel", description:"Put a Download Excel button in the chat. what: \"benefit_summaries\" (side by side with enrollment and premium formulas, one sheet per coverage and plan type), \"contributions\" (scenario comparison and one sheet per scenario) or \"census\" (counts, subscribers and members).",
       inputSchema:S({what:{type:"string", enum:["benefit_summaries","contributions","census"]}, census_id:str("")}, ["what"]),
       run:(cx, a) => exportCard(cx, a)},
+    {name:"get_renewal_steps", description:"List open renewal steps with due dates, soonest first, across every client. Use it for what someone has to do, what's late, or what's left for a client. my_renewal_steps in the JSON already answers this for the person themselves; call this for anyone else, for one client, or when that list is cut short. whose: \"me\", \"everyone\", a role (Producer, Account manager, Benefit analyst, Account associate) or a team member's name.",
+      inputSchema:S({whose:str("me, everyone, a role or a name"), client:str("Client name, to see only that client")}, ["whose"]),
+      run:(cx, a) => Renewals.steps(a.whose, a.client)},
     {name:"get_plan_details", description:"Read one plan in full: every value with the page number and quoted text it came from. Use it to answer where a value came from.",
       inputSchema:S({plan:str("Plan id or name")}, ["plan"]),
       run:(cx, a) => {
@@ -1127,7 +1130,7 @@ const Chat = (() => {
   }
   function homeOverview(cx){
     const c = data.clients.find(x => x.id === cx.clientId);
-    const o = {plan_year_open:"none", client_on_screen:c ? c.name : undefined, client_profile:c && c.profile || undefined, screen:homeInfo(cx),
+    const o = {plan_year_open:"none", client_on_screen:c ? c.name : undefined, client_profile:c && c.profile || undefined, screen:homeInfo(cx), my_renewal_steps:Renewals.chatInfo(),
       still_loading:!loaded.clients || !loaded.years || !loaded.plans || undefined, clients:directory(true), contract_compare:Contracts.summary(null, true),
       rules_in_effect:Rules.gathered("all", null, cx.clientId).parts.map(p => ({scope:p.scope.scope === "global" ? "all_clients" : "client", text:p.text})),
       attached_files:[...files.entries()].map(([id, f]) => ({file_id:id, name:f.name, size:kb(f.size)}))};
@@ -1139,7 +1142,7 @@ const Chat = (() => {
   // The same JSON small enough to hand back from a tool (32 KB at most).
   function pack(cx, max, extra){
     const o = Object.assign({}, extra, JSON.parse(overview(cx))), size = () => new Blob([JSON.stringify(o)]).size;
-    delete o.other_clients_and_plan_years;
+    delete o.other_clients_and_plan_years; delete o.my_renewal_steps;
     if(cx.looking) delete o.open_document;
     const cut = [["contract_compare"], ["benchmarking"], ["census_plans_for_premium"], ["layouts_by_coverage"]];
     for(const [k] of cut) if(size() > max){ delete o[k]; o.left_out = [...(o.left_out || []), k]; }
@@ -1152,7 +1155,7 @@ const Chat = (() => {
     const plans = ctxPlans(cx), covs = COVERAGES.map(c => c.id).filter(id => covTabs(cx.yearId).some(c => c.id === id) || plans.some(p => covOf(p) === id));
     const Ls = Object.fromEntries(covs.map(id => [id, ctxLayout(cx, id)])), srcs = Object.fromEntries(covs.map(id => [id, Census.latestCounts(cx.yearId, id)]));
     const o = {
-      client:(data.clients.find(c => c.id === cx.clientId) || {}).name, plan_year:yearName(cx), screen:screenInfo(cx),
+      client:(data.clients.find(c => c.id === cx.clientId) || {}).name, plan_year:yearName(cx), screen:screenInfo(cx), my_renewal_steps:cx.looking ? undefined : Renewals.chatInfo(),
       coverage_tabs:covs,
       layouts_by_coverage:Object.fromEntries(covs.map(id => [id, Ls[id].sections.map(s => ({section_id:s.id, section:secLabel(s), rows:s.rows.map(r => ({row_id:r.key, row:rowLabel(r)}))}))])),
       plans:plans.map(p => {
@@ -1196,6 +1199,7 @@ How to work:
 - Which plan year: requests can come from anywhere in the workspace, so never tell the person to open a plan year first. When a request needs one and none is open, or it is about a different one, work it out from their words, this conversation, the client on screen and the clients listed in the JSON. If only one fits, call open_plan_year first, by itself, then finish the request in the same turn, attached files included. If more than one could fit, call ask_plan_year, ask in one short sentence, and stop. Never guess between several, and say which client and plan year you worked on. For a client or plan year that isn't listed, ask before adding it, unless they asked for a new one. To read another plan year for a question or a comparison, use look_only.
 - One chat can cover several clients and plan years, and the person moves around between messages. The JSON is the workspace as it is now; "[Open then: …]" on an earlier message says where they were when they sent it. If what this chat has been about and what is on screen point to different plan years and their words don't settle it, ask which.
 - A message that only names a client and plan year answers that question: carry on with the request they made before it.
+- What someone has to do: when they ask about their tasks, to-dos, what's next or what's late, or how to get ready for renewal season, answer from my_renewal_steps, for every client at once. Start with what's late, then what's due soonest, and give the client, the step and the due date for each, as short bullets. Leave out steps due more than 60 days away unless they ask or nothing is due sooner, and say how many more there are. has_it is a role when nobody is named, so those steps belong to anyone in that role. When who is "unknown", ask what their role is in one short sentence, then call get_renewal_steps with it, and mention that picking it under My role on the Clients page makes chat remember. Never say the workspace has no tasks. Clients without a renewal date have no steps yet: name them, and say the date goes in the Renewal checklist of their plan year. After the steps you may add in a sentence what else in the workspace needs attention, such as copied plans nobody has checked. You can't tick a step, give it to someone or set a date from chat; point to the To-do list on the Clients page or the Renewal checklist. Don't mention my_renewal_steps by name.
 - When no plan year is needed (what clients there are, how to do something, rules for all clients, contract rules), just answer or do it.
 - Benefit summary PDFs: call extract_benefit_summary once per attached file, all in the same step. The extracted plans open on the review screen for the person to check and save; they are not saved yet. While that draft is open you can still change its values, names, sections, rows and columns with the tools.
 - A census (Excel, CSV or PDF) goes to clean_census with all its files together. If it returns questions, ask them in one short message (the person sees buttons for the options) and stop. When they answer, call clean_census again with the same file_ids and the answers.
@@ -1267,7 +1271,7 @@ How to work:
       sampler = sample;
       let lim = null; try{ lim = await sample.limits(); }catch(e){}
       const max = lim && lim.tools ? lim.tools.maxCount : TOOLS.length;
-      const late = t => /^set_(client_profile|contract_rule)$/.test(t.name) ? 1 : 0, docTool = t => t.name === "edit_document", tools = (OE.forChat() ? TOOLS.filter(t => docTool(t) || /^(open_plan_year|ask_plan_year|show_on_screen|propose_rule_change|get_plan_details|update_values|set_contributions|export_excel)$/.test(t.name)) : TOOLS.filter(t => !docTool(t))).sort((a, b) => late(a) - late(b)).slice(0, max).map(t => ({name:t.name, description:t.description, inputSchema:t.inputSchema,
+      const late = t => /^set_(client_profile|contract_rule)$/.test(t.name) ? 1 : 0, docTool = t => t.name === "edit_document", tools = (OE.forChat() ? TOOLS.filter(t => docTool(t) || /^(open_plan_year|ask_plan_year|show_on_screen|propose_rule_change|get_renewal_steps|get_plan_details|update_values|set_contributions|export_excel)$/.test(t.name)) : TOOLS.filter(t => !docTool(t))).sort((a, b) => late(a) - late(b)).slice(0, max).map(t => ({name:t.name, description:t.description, inputSchema:t.inputSchema,
         execute:async input => {
           if(pending){ pending.status = statusFor(t.name, input); drawPending(); }
           const a = input || {}, had = cx.cards.length;
@@ -1280,6 +1284,7 @@ How to work:
           finally{ for(const c of cx.cards.slice(had)) if(!c.forYear && own.yearId) c.forYear = own.yearId; drawPending(); }
         }}));
       ctl = new AbortController();
+      await Renewals.loadPref();
       const res = await sample(history(cx, text), {tools, cache:false, signal:ctl.signal, modelTier:"default",
         onText:({text:t}) => { if(pending){ pending.text = t; pending.status = ""; drawPending(); } }});
       reply = res.text;
@@ -1294,13 +1299,13 @@ How to work:
     draw(true); renderNav();
     if(sampler && !error && !cx.cards.some(c => c.type === "pickyear")) suggestName(cx.chatId, sampler);
   }
-  const worksAnywhere = (name, a) => /^(open_plan_year|ask_plan_year|propose_rule_change|set_contract_rule|set_client_profile)$/.test(name) || (name === "show_on_screen" && a.what === "contracts") || name === "get_plan_details";
+  const worksAnywhere = (name, a) => /^(open_plan_year|ask_plan_year|propose_rule_change|set_contract_rule|set_client_profile|get_renewal_steps)$/.test(name) || (name === "show_on_screen" && a.what === "contracts") || name === "get_plan_details";
   function statusFor(name, a){
     return name === "open_plan_year" ? (a && a.create ? "Setting it up…" : `Opening ${[a && a.client, a && a.plan_year].filter(Boolean).join(", ") || "the plan year"}…`) : name === "ask_plan_year" ? "Thinking…"
       : name === "extract_benefit_summary" ? `Extracting ${fileName(a && a.file_id)}…`
       : name === "clean_census" ? "Cleaning the census…"
       : name === "reextract_empty_cells" ? "Re-extracting from the PDF…"
-      : name === "show_on_screen" || name === "get_plan_details" ? "Looking at the workspace…"
+      : name === "show_on_screen" || name === "get_plan_details" || name === "get_renewal_steps" ? "Looking at the workspace…"
       : "Making the change…";
   }
   async function sendAnswers(msgId, ci){
@@ -1394,7 +1399,7 @@ How to work:
   function welcomeHome(){
     const c = data.clients.find(x => x.id === homeClient());
     if(loaded.clients && !data.clients.length) return `<div class="chat-empty"><h2>What do you need?</h2><p>There are no clients yet. Give Claude a client name and plan year, such as “Set up Acme for 2027”, and it adds them.</p></div>`;
-    const ideas = c ? ["What do we have for this client so far?", "Which medical plan has the lowest deductible?", "Start a new plan year"] : ["Which plan years don't have a census yet?", "Show the medical plans side by side", "Start a new plan year for a client"];
+    const ideas = c ? ["What do we have for this client so far?", "Which medical plan has the lowest deductible?", "Start a new plan year"] : ["What do I need to do?", "Which plan years don't have a census yet?", "Show the medical plans side by side", "Start a new plan year for a client"];
     return `<div class="chat-empty"><h2>What do you need?</h2><p>Ask about ${c ? "this client" : "any client"}, or say what to do. If your request needs a plan year and you don't name one, Claude asks which.</p>
       <div class="chat-ideas">${ideas.map(t => `<button type="button" class="ptab" data-act="chat-idea" data-val="${esc(t)}">${esc(t)}</button>`).join("")}</div></div>`;
   }
@@ -1410,6 +1415,7 @@ How to work:
       tip = census ? "Ask about the census, or attach a new one." : "Attach a census with the paperclip and say “clean this census”.";
       ideas = census ? ["How many subscribers are in each plan?", "Show the census", "Export the census to Excel"] : [];
     }
+    else if(state.view === "year" && state.section === "renewal"){ tip = "Ask what's left for this renewal, or what you need to do across all your clients."; ideas = ["What's left before this renewal?", "What do I need to do?", "What's late across all clients?"]; }
     else if(state.section === "contributions" && plans.length){ tip = "Say how the employer contributes, or ask what a change would cost. Changes are highlighted on the left."; ideas = ["Set the employer share to 80% for employees and 50% for dependents on every medical plan", "Add a scenario where the employer pays 5 points less", "Which scenario costs employees the least?"]; }
     else if(plans.length){ tip = "Ask about these plans, or say what to change. Changes are highlighted on the left."; ideas = ["Which plan has the lowest deductible?", "Add a Pharmacy section with Generic and Brand rows", "What's the total annual premium?", "Export this year to Excel"]; }
     else { tip = "Attach benefit summary PDFs with the paperclip and say “add these plans”. They open on the review screen for you to check."; ideas = []; }

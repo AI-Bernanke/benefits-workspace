@@ -4,7 +4,8 @@
    Each step is its own field, so two people working on one renewal don't undo each other. `done` is true, false or "skip"; null leaves it to the app, which
    looks for the work itself (a census, rates, a guide). `owner` is a team member's ID, or null for whoever has the step's role on the client.
    team/<id> holds {id, name, role}: people the work can be given to. These are labels, not sign-ins, and give nobody access. clients/<id>.team is {role: team ID}.
-   data/users/<id>/lists/state/home holds one person's {role, who}: their role, which picks the view they start on, and whose steps they last looked at. Private to them.
+   data/users/<id>/lists/state/home holds one person's {role, me, who}: their role, which picks the view they start on, who they are on the team list, if they said, and whose
+   steps they last looked at. Private to them. The chat reads the same steps through `steps` and `chatInfo`.
    Shares the page's globals: state, data, loaded, db, dbState, esc, $, uid, plural, notice, app, client, year, yearLabel, byYear, hueClass, yearDoc, plansFor, viewClients,
    listClients, viewYearBody, typingInYear, yearDirty, Census, Marketing, Contrib and OE. */
 const Renewals = (() => {
@@ -95,13 +96,15 @@ const Renewals = (() => {
   const lower = s => s.charAt(0).toLowerCase() + s.slice(1);
 
   /* ---------- the Clients page ---------- */
-  let pref = {role:null, who:null}, asked = false, closed = false; const kept = new Set();   // kept: steps ticked on the to-do list, left there until the person moves on
+  let pref = {role:null, me:null, who:null}, asked = null, closed = false; const kept = new Set();   // kept: steps ticked on the to-do list, left there until the person moves on
   const homeOf = role => (ROLES.find(r => r[0] === role) || [])[2] || "folders";
-  const home = () => VIEWS.some(v => v[0] === state.home) ? state.home : homeOf(pref.role);
-  const who = () => { const w = state.rnWho ?? (home() === "todo" ? pref.who ?? (pref.role ? "r:" + pref.role : "") : ""); return !w || (w.startsWith("r:") ? ROLES.some(r => "r:" + r[0] === w) : person(w.slice(2))) ? w : ""; };
-  async function loadPref(){
-    if(asked || !db) return; asked = true;
-    try{ if(await user()){ const d = (await db.doc("data/users/" + me + "/lists/state/home").get()).data(); if(d && !closed){ pref = {role:ROLES.some(r => r[0] === d.role) ? d.role : null, who:typeof d.who === "string" ? d.who : null}; if(state.view === "clients") viewClients(); } } }
+  // Someone who picked their name has whatever role the team list gives them now. If the name is gone, the role they had stays.
+  const self = () => person(pref.me), myRole = () => (self() || pref).role || null, mine = () => self() ? "p:" + self().id : myRole() ? "r:" + myRole() : "";
+  const home = () => VIEWS.some(v => v[0] === state.home) ? state.home : homeOf(myRole());
+  const who = () => { const w = state.rnWho ?? (home() === "todo" ? pref.who ?? mine() : ""); return !w || (w.startsWith("r:") ? ROLES.some(r => "r:" + r[0] === w) : person(w.slice(2))) ? w : ""; };
+  const loadPref = () => db ? asked = asked || readPref() : Promise.resolve();
+  async function readPref(){
+    try{ if(await user()){ const d = (await db.doc("data/users/" + me + "/lists/state/home").get()).data(); if(d && !closed){ pref = {role:ROLES.some(r => r[0] === d.role) ? d.role : null, me:typeof d.me === "string" ? d.me : null, who:typeof d.who === "string" ? d.who : null}; if(state.view === "clients") viewClients(); } } }
     catch(e){ console.error("Your saved role could not be read", e); }
   }
   async function savePref(patch){
@@ -109,8 +112,9 @@ const Renewals = (() => {
     try{ if(me || await user()) await db.doc("data/users/" + me + "/lists/state/home").set(pref); }catch(e){ notice("Your choice works for now, but it could not be saved for next time.", true); }
   }
   const option = (v, label, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(label)}</option>`;
+  const roleOptions = () => option("", "Not set", !mine()) + ROLES.map(r => option(r[0], r[1], mine() === "r:" + r[0])).join("") + (people().length ? `<optgroup label="Or pick your name">${people().map(p => option("p:" + p.id, `${p.name}, ${lower(roleName(p.role))}`, mine() === "p:" + p.id)).join("")}</optgroup>` : "");
   function head(){
-    return `<div class="rn-tools"><label for="rnRole">My role <select class="field rn-sel" id="rnRole" data-rn="role">${option("", "Not set", !pref.role)}${ROLES.map(r => option(r[0], r[1], pref.role === r[0])).join("")}</select></label><button type="button" class="btn" id="rnTeam" data-act="rn-team">Team</button></div>`;
+    return `<div class="rn-tools"><label for="rnRole">My role <select class="field rn-sel" id="rnRole" data-rn="role">${roleOptions()}</select></label><button type="button" class="btn" id="rnTeam" data-act="rn-team">Team</button></div>`;
   }
   const tabs = () => `<div class="tabs rn-tabs" role="tablist" aria-label="Ways to see your clients">${VIEWS.map(([k, l]) => `<button type="button" role="tab" class="tab" id="rnv-${k}" aria-selected="${home() === k}" data-act="rn-view" data-id="${k}">${l}</button>`).join("")}</div>`;
   const whoOptions = w => option("", "Everyone", !w) + `<optgroup label="Roles">${ROLES.map(r => option("r:" + r[0], r[1], w === "r:" + r[0])).join("")}</optgroup>` + (people().length ? `<optgroup label="People">${people().map(p => option("p:" + p.id, p.name, w === "p:" + p.id)).join("")}</optgroup>` : "");
@@ -198,6 +202,25 @@ const Renewals = (() => {
     return k ? Object.assign(out, {renewal_date:k.r.date, today:new Date(today() * DAY).toISOString().slice(0, 10), steps:k.steps.map(q => ({step:q.s.name, due:new Date(q.due * DAY).toISOString().slice(0, 10), status:q.skip ? "skipped" : q.done ? "done" : q.due < today() ? "late" : "open", owner:q.label}))}) : Object.assign(out, {renewal_date:null});
   }
 
+  /* ---------- for the chat, from any screen ---------- */
+  const iso = n => new Date(n * DAY).toISOString().slice(0, 10), words = s => String(s || "").trim().toLowerCase();
+  // `whose`: "me", "everyone", a role or a name. `client` narrows to one client. Open steps only, soonest due first.
+  function steps(whose, clientName, max = 60){
+    if(!ready()) throw new Error("The renewal steps are still loading. Try again in a moment.");
+    const w = words(whose) || "me", role = ROLES.find(r => r[0] === w || words(r[1]) === w), hits = people().filter(p => words(p.name) === w), near = hits.length ? hits : people().filter(p => words(p.name).includes(w));
+    const pick = w === "me" ? mine() : w === "everyone" ? "" : role ? "r:" + role[0] : near.length === 1 ? "p:" + near[0].id : null;
+    if(w === "me" && !pick) return {who:"unknown", note:"The person hasn't said what their role is. Ask which one, then call this again with it.", roles:ROLES.map(r => r[1]), team:people().map(p => p.name)};
+    if(pick === null) throw new Error(`${near.length ? `More than one person matches "${whose}"` : `Nobody called "${whose}" is on the team list`}. Roles: ${ROLES.map(r => r[1]).join(", ")}. Team: ${people().map(p => p.name).join(", ") || "nobody added yet"}.`);
+    const c = words(clientName), found = c ? data.clients.filter(x => words(x.name) === c) : [], some = !c ? null : found.length ? found : data.clients.filter(x => words(x.name).includes(c));
+    if(some && !some.length) throw new Error(`No client called "${clientName}" is in the workspace.`);
+    const now = today(), dated = all(), in_ = k => !some || some.some(x => x.id === k.c.id), open = dated.filter(in_).flatMap(k => k.open.filter(q => fits(q, pick)).map(q => ({k, q}))).sort((a, b) => a.q.due - b.q.due || a.k.c.name.localeCompare(b.k.c.name));
+    const none = undated(dated).filter(x => !some || some.some(y => y.id === x.id)).map(x => x.name);
+    return {who:!pick ? "everyone" : pick.startsWith("p:") ? `${person(pick.slice(2)).name} (${roleName(person(pick.slice(2)).role)})` : `${roleName(pick.slice(2))} (every step with that role)`, today:iso(now), late:open.filter(x => x.q.due < now).length, open_steps:open.length,
+      steps:open.slice(0, max).map(({k, q}) => ({client:k.c.name, plan_year:yearLabel(k.y), step:q.s.name, due:iso(q.due), days_late:q.due < now ? now - q.due : undefined, renews:k.r.date, has_it:q.label, ticks_itself_when:q.s.when})),
+      only_first_listed:open.length > max || undefined, clients_without_a_renewal_date:none.length ? none.slice(0, 40) : undefined, more_without_a_date:none.length > 40 ? none.length - 40 : undefined};
+  }
+  const chatInfo = () => ready() ? steps("me", "", 25) : {still_loading:true};
+
   /* ---------- the team window ---------- */
   function teamDialog(){
     if($("rnDlg")) return; const back = document.activeElement && document.activeElement.id, dlg = document.createElement("dialog"); let del = null; dlg.className = "dlg"; dlg.id = "rnDlg"; dlg.setAttribute("aria-labelledby", "rnDlgT");
@@ -208,7 +231,7 @@ const Renewals = (() => {
     const fail = e => { err.textContent = typeof e === "string" ? e : "That could not be saved. " + ((e && e.message) || "You may not have edit access."); err.hidden = false; };
     const draw = () => { box.innerHTML = people().map(p => `<div class="rn-person"><b>${esc(p.name)}</b><select class="field rn-sel" data-p="${esc(p.id)}" aria-label="Role for ${esc(p.name)}">${ROLES.map(r => option(r[0], r[1], p.role === r[0])).join("")}</select><button type="button" class="btn small danger" data-del="${esc(p.id)}" aria-label="${del === p.id ? "Confirm removing" : "Remove"} ${esc(p.name)}">${del === p.id ? "Confirm" : "Remove"}</button></div>`).join("") || `<p>Nobody added yet.</p>`; };
     // One at a time; the list shows a change once it is saved.
-    let busy = false; const run = async (path, value) => { if(busy) return false; busy = true; err.hidden = true; try{ if(!db) throw new Error("You need to be signed in with edit access."); if(value) await db.doc(path).set(value); else await db.doc(path).delete(); const id = path.slice(5); data.team = data.team.filter(p => p.id !== id).concat(value ? [value] : []); return true; }catch(e){ fail(e); return false; }finally{ busy = false; draw(); paint(); } };
+    let busy = false; const run = async (path, value) => { if(busy) return false; busy = true; err.hidden = true; try{ if(!db) throw new Error("You need to be signed in with edit access."); if(value) await db.doc(path).set(value); else await db.doc(path).delete(); const id = path.slice(5); data.team = data.team.filter(p => p.id !== id).concat(value ? [value] : []); return true; }catch(e){ fail(e); return false; }finally{ busy = false; draw(); paint(); const r = $("rnRole"); if(r) r.innerHTML = roleOptions(); } };
     dlg.addEventListener("submit", async e => {
       e.preventDefault(); e.stopPropagation(); const n = name.value.replace(/\s+/g, " ").trim(); if(!n){ fail("Enter a name first."); name.focus(); return; }
       if(people().some(p => p.name.toLowerCase() === n.toLowerCase())){ fail(`${n} is already on the list.`); name.focus(); return; }
@@ -229,6 +252,7 @@ const Renewals = (() => {
     if(state.view === "clients" && choosing()) waiting = true;
     else if(state.view === "year" && typingInYear()) yearDirty = true;
     else paint();
+    const r = $("rnRole"); if(r && r !== document.activeElement) r.innerHTML = roleOptions();   // the team list may have arrived or changed
   }
   // A new date redraws everything but the date field itself, so typing can carry on in it.
   function redate(){
@@ -263,7 +287,7 @@ const Renewals = (() => {
   }
   document.addEventListener("change", e => {
     const t = e.target, kind = t.dataset.rn; if(!kind) return;
-    if(kind === "role"){ const role = t.value || null; state.home = homeOf(role); state.rnWho = null; kept.clear(); savePref({role, who:null}); paint(); }
+    if(kind === "role"){ const p = t.value.startsWith("p:") ? person(t.value.slice(2)) : null, role = p ? p.role : t.value || null; state.home = homeOf(role); state.rnWho = null; kept.clear(); savePref({role, me:p ? p.id : null, who:null}); paint(); }
     else if(kind === "who"){ state.rnWho = t.value; paint(); }
     else if(kind === "team"){ const c = data.clients.find(x => x.id === t.dataset.id); saveTeam(t.dataset.id, Object.assign({}, c && c.team, {[t.dataset.role]:t.value || null})); }
     else if(kind === "owner"){ const r = rec(t.dataset.id), f = "s_" + t.dataset.step, v = (r && r[f]) || {}; save(t.dataset.id, {[f]:{done:v.done ?? null, owner:t.value || null, at:v.at || null, by:v.by || null}}); }
@@ -275,5 +299,5 @@ const Renewals = (() => {
       if(first && c && !c.team){ const team = {}; for(const [role] of ROLES){ const l = people().filter(p => p.role === role); if(l.length === 1) team[role] = l[0].id; } if(Object.keys(team).length) saveTeam(c.id, team, redate); }
     }
   });
-  return {list, head, panel, status, click, forChat, refresh:refreshView};
+  return {list, head, panel, status, click, forChat, steps, chatInfo, loadPref, refresh:refreshView};
 })();
